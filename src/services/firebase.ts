@@ -1,11 +1,22 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
   setPersistence,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  enableNetwork,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  persistentSingleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
 const env = import.meta.env;
@@ -19,6 +30,7 @@ export const firebaseConfig = {
   appId: (env.VITE_FIREBASE_APP_ID || '').trim(),
 };
 
+export const firebaseDatabaseId = (env.VITE_FIREBASE_DATABASE_ID || '').trim() || undefined;
 export const firebaseVapidKey = (env.VITE_FIREBASE_VAPID_KEY || '').trim();
 
 export const REQUIRED_FIREBASE_ENV_KEYS = [
@@ -54,8 +66,57 @@ const initConfig = isFirebaseConfigured
       appId: '1:000000000000:web:0000000000000000000000',
     };
 
+function isEmbeddedIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function createFirestoreInstance(firebaseApp: FirebaseApp): Firestore {
+  // experimentalAutoDetectLongPolling prevents "client is offline" stalls behind proxies,
+  // firewalls, and embedded preview iframes where WebChannel streaming is blocked.
+  const embedded = isEmbeddedIframe();
+
+  // In cross-origin iframes (e.g. preview frames), persistentMultipleTabManager can deadlock
+  // lease negotiation under partitioned storage; use single-tab ownership there, and multi-tab
+  // persistence on top-level windows (Vercel / standalone PWA).
+  try {
+    const localCache = persistentLocalCache({
+      tabManager: embedded
+        ? persistentSingleTabManager({ forceOwnership: true })
+        : persistentMultipleTabManager(),
+    });
+    return firebaseDatabaseId
+      ? initializeFirestore(
+          firebaseApp,
+          { localCache, experimentalAutoDetectLongPolling: true },
+          firebaseDatabaseId
+        )
+      : initializeFirestore(firebaseApp, {
+          localCache,
+          experimentalAutoDetectLongPolling: true,
+        });
+  } catch {
+    try {
+      const fallbackSettings = {
+        localCache: memoryLocalCache(),
+        experimentalAutoDetectLongPolling: true,
+      };
+      return firebaseDatabaseId
+        ? initializeFirestore(firebaseApp, fallbackSettings, firebaseDatabaseId)
+        : initializeFirestore(firebaseApp, fallbackSettings);
+    } catch {
+      return firebaseDatabaseId
+        ? getFirestore(firebaseApp, firebaseDatabaseId)
+        : getFirestore(firebaseApp);
+    }
+  }
+}
+
 export const app = initializeApp(initConfig);
-export const db = getFirestore(app);
+export const db = createFirestoreInstance(app);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
@@ -65,6 +126,8 @@ if (isFirebaseConfigured) {
   setPersistence(auth, browserLocalPersistence).catch((err) => {
     console.warn('Could not enforce browserLocalPersistence:', err);
   });
+  // Ensure Firestore network transport is explicitly active on boot
+  enableNetwork(db).catch(() => {});
 }
 
 export enum OperationType {
@@ -125,9 +188,15 @@ async function testConnection(): Promise<void> {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn(
+        `[MY ERA] Could not reach Cloud Firestore for project "${firebaseConfig.projectId}". Confirm Cloud Firestore Database is created in Firebase Console and check your network.`
+      );
     }
   }
 }
 
-void testConnection();
+if (typeof window !== 'undefined' && isFirebaseConfigured) {
+  window.setTimeout(() => {
+    void testConnection();
+  }, 1500);
+}

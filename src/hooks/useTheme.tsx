@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_UNIVERSE_ID,
   getCompanionForTheme,
@@ -80,6 +80,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [wowCustomTitle, setWowCustomTitle] = useState<string | null>(null);
   const [wowCustomSubtitle, setWowCustomSubtitle] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
+
+  const universeIdRef = useRef<UniverseId>(universeId);
+  const companionIdRef = useRef<string>(companionId);
+  useEffect(() => {
+    universeIdRef.current = universeId;
+  }, [universeId]);
+  useEffect(() => {
+    companionIdRef.current = companionId;
+  }, [companionId]);
 
   const theme = useMemo(() => getThemeConfig(universeId), [universeId]);
   const companion = useMemo(
@@ -186,20 +195,23 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     (id: UniverseId, options?: { silent?: boolean }) => {
       const next = getThemeConfig(id);
       setUniverseId(next.id);
+      universeIdRef.current = next.id;
       window.localStorage.setItem(LOCAL_UNIVERSE_KEY, next.id);
-      if (!next.companions.some((c) => c.id === companionId)) {
+      if (!next.companions.some((c) => c.id === companionIdRef.current)) {
         setCompanionId(next.defaultCompanionId);
+        companionIdRef.current = next.defaultCompanionId;
         window.localStorage.setItem(LOCAL_COMPANION_KEY, next.defaultCompanionId);
       }
       if (!options?.silent) {
         notify(`Switched to ${next.name}`, next.eraLabel, 'info');
       }
     },
-    [companionId, notify]
+    [notify]
   );
 
   const setCompanionArchetype = useCallback((archetypeId: string) => {
     setCompanionId(archetypeId);
+    companionIdRef.current = archetypeId;
     window.localStorage.setItem(LOCAL_COMPANION_KEY, archetypeId);
   }, []);
 
@@ -219,16 +231,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const setSfxEnabled = useCallback(
-    (enabled: boolean) => {
-      setSfxState(enabled);
-      window.localStorage.setItem(LOCAL_SFX_KEY, String(enabled));
-      if (enabled) {
-        playThemeTap(universeId);
-      }
-    },
-    [universeId]
-  );
+  const setSfxEnabled = useCallback((enabled: boolean) => {
+    setSfxState(enabled);
+    window.localStorage.setItem(LOCAL_SFX_KEY, String(enabled));
+    if (enabled) {
+      playThemeTap(universeIdRef.current);
+    }
+  }, []);
 
   const setAmbient3dEnabled = useCallback((enabled: boolean) => {
     setAmbient3dState(enabled);

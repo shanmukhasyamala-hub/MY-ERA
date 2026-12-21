@@ -276,7 +276,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
             </div>
           </div>
 
-          {loading ? (
+          {loading && notifications.length === 0 ? (
             <p className="text-xs py-10 text-center" style={{ color: 'var(--era-text-muted)' }}>
               Loading notification history...
             </p>

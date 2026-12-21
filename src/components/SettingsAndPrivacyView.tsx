@@ -52,7 +52,9 @@ import {
   regenerateRecoveryKeyWithPassphrase,
 } from '../services/diaryCrypto';
 import {
+  getCachedDiaryVaultConfig,
   getDiaryVaultConfig,
+  hasCachedDiaryVaultConfig,
   permanentlyWipeEntireDiaryVault,
   updateDiaryVaultConfig,
 } from '../services/diaryVaultService';
@@ -237,16 +239,23 @@ export const SettingsAndPrivacyView: React.FC<SettingsAndPrivacyViewProps> = ({
     setLifeAreas(profile.lifeAreas || []);
   }, [profile, user?.photoURL]);
 
+  const uid = user?.uid ?? null;
   useEffect(() => {
-    if (activeTab !== 'diary' || !user) return;
+    if (activeTab !== 'diary' || !uid) return;
     let active = true;
-    setLoadingVault(true);
-    getDiaryVaultConfig(user.uid)
+    const isCached = hasCachedDiaryVaultConfig(uid);
+    if (isCached) {
+      setVaultConfig(getCachedDiaryVaultConfig(uid));
+      setLoadingVault(false);
+    } else {
+      setLoadingVault(true);
+    }
+    getDiaryVaultConfig(uid)
       .then((cfg) => {
         if (active) setVaultConfig(cfg);
       })
       .catch(() => {
-        if (active) setVaultConfig(null);
+        if (active && !isCached) setVaultConfig(null);
       })
       .finally(() => {
         if (active) setLoadingVault(false);
@@ -254,7 +263,7 @@ export const SettingsAndPrivacyView: React.FC<SettingsAndPrivacyViewProps> = ({
     return () => {
       active = false;
     };
-  }, [activeTab, user]);
+  }, [activeTab, uid]);
 
   const hasPasswordProvider = Boolean(
     user?.providerData?.some((p) => p.providerId === 'password')

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { auth } from '../services/firebase';
 import {
   createEnhancedHabit,
@@ -261,27 +261,40 @@ export function DailyDataProvider({ children }: { children: React.ReactNode }) {
   const todayDow = useMemo(() => getDayOfWeekInTimezone(tz), [tz]);
   const currentMonthKey = useMemo(() => getMonthKeyInTimezone(tz), [tz]);
 
+  const hydratedUidRef = useRef<string | null>(null);
+  const uid = user?.uid ?? null;
+  const emailVerified = Boolean(user?.emailVerified);
+  const hasProfile = Boolean(profile?.uid);
+
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || !profile) {
-      setTasks([]);
-      setHabitLogs([]);
-      setSubjects([]);
-      setTimetable([]);
-      setAttendanceLogs([]);
-      setMedications([]);
-      setMedicationLogs([]);
-      setExpenses([]);
-      setNotes([]);
-      setWellnessLogs([]);
-      setEvents([]);
+    if (!authReady || !uid || !emailVerified || !hasProfile) {
+      if (!uid) {
+        hydratedUidRef.current = null;
+        setTasks([]);
+        setHabitLogs([]);
+        setSubjects([]);
+        setTimetable([]);
+        setAttendanceLogs([]);
+        setMedications([]);
+        setMedicationLogs([]);
+        setExpenses([]);
+        setNotes([]);
+        setWellnessLogs([]);
+        setEvents([]);
+      }
+      return;
+    }
+
+    if (hydratedUidRef.current === uid) {
       return;
     }
 
     let cancelled = false;
     setDailyLoading(true);
-    loadAllDailyCollections(user.uid)
+    loadAllDailyCollections(uid)
       .then((data) => {
         if (cancelled) return;
+        hydratedUidRef.current = uid;
         setTasks(data.tasks);
         setHabitLogs(data.habitLogs);
         setSubjects(data.subjects);
@@ -304,7 +317,7 @@ export function DailyDataProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user?.uid, user?.emailVerified, profile?.uid]);
+  }, [authReady, uid, emailVerified, hasProfile]);
 
   const awardLifeXp = useCallback(
     async (delta: number, reason?: string) => {

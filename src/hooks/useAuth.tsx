@@ -3,19 +3,23 @@ import {
   createUserWithEmailAndPassword,
   deleteUser,
   EmailAuthProvider,
+  getRedirectResult,
   onAuthStateChanged,
   reauthenticateWithCredential,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updatePassword,
   updateProfile,
   verifyBeforeUpdateEmail,
   type User,
 } from 'firebase/auth';
-import { auth, googleProvider } from '../services/firebase';
+import { enableNetwork } from 'firebase/firestore';
+import { auth, db, firebaseConfig, googleProvider } from '../services/firebase';
+import { clearDiaryVaultCache, getDiaryVaultConfig } from '../services/diaryVaultService';
 import {
   createUserGoal,
   createUserHabit,
@@ -50,10 +54,15 @@ interface AuthContextValue {
   user: User | null;
   profile: UserProfile | null;
   profileLoading: boolean;
+  profileError: string | null;
+  retryHydration: () => Promise<void>;
   goals: UserGoal[];
   habits: UserHabit[];
   emailVerificationPending: boolean;
+  redirectAuthError: string | null;
+  clearRedirectAuthError: () => void;
   signInWithGoogle: () => Promise<void>;
+  signInWithGoogleRedirect: () => Promise<void>;
   registerWithEmail: (displayName: string, email: string, password: string) => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
@@ -116,31 +125,66 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-export function formatAuthError(error: unknown): string {
-  const code = (error as { code?: string })?.code || '';
+export function getFirebaseErrorCode(error: unknown): string | null {
+  const code = (error as { code?: unknown })?.code;
+  return typeof code === 'string' && code.trim().length > 0 ? code.trim() : null;
+}
+
+export function formatAuthError(
+  error: unknown,
+  options?: { context?: 'google' | 'email'; includeCode?: boolean }
+): string {
+  const code = getFirebaseErrorCode(error) || '';
+  const isGoogle = options?.context === 'google';
+  const appendCode = (msg: string) =>
+    (options?.includeCode || isGoogle) && code && !msg.includes(code)
+      ? `${msg} [${code}]`
+      : msg;
+
   switch (code) {
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return appendCode(
+        `The domain "${host}" is not authorized for Firebase Authentication yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`
+      );
+    }
     case 'auth/operation-not-allowed':
-      return 'Email/Password sign-in is not yet enabled in your Firebase Console (Authentication → Sign-in method → Email/Password). You can use Google Sign-In right now, or enable Email/Password in Firebase Console.';
+      return appendCode(
+        isGoogle
+          ? 'Google Sign-In is not enabled in Firebase Console (Authentication → Sign-in method → Google). Enable Google there and try again.'
+          : 'Email/Password sign-in is not yet enabled in your Firebase Console (Authentication → Sign-in method → Email/Password). You can use Google Sign-In right now, or enable Email/Password in Firebase Console.'
+      );
     case 'auth/email-already-in-use':
-      return 'An account with this email already exists. Try signing in instead.';
+      return appendCode('An account with this email already exists. Try signing in instead.');
     case 'auth/invalid-email':
-      return 'Please enter a valid email address.';
+      return appendCode('Please enter a valid email address.');
     case 'auth/weak-password':
-      return 'Choose a password with at least 6 characters.';
+      return appendCode('Choose a password with at least 6 characters.');
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Invalid email or password. Double-check your details or reset your password.';
+      return appendCode('Invalid email or password. Double-check your details or reset your password.');
     case 'auth/popup-closed-by-user':
-      return 'Google sign-in popup was closed before completing.';
+    case 'auth/cancelled-popup-request':
+      return appendCode('Google sign-in popup was closed before completing.');
     case 'auth/popup-blocked':
-      return 'Your browser blocked the sign-in popup. Please allow popups for this page and try again.';
+      return appendCode(
+        'Your browser blocked the Google sign-in popup. Allow popups for this site, or use the redirect option below.'
+      );
+    case 'auth/account-exists-with-different-credential':
+      return appendCode(
+        'An account already exists with this email using a different sign-in method (such as Email/Password). Sign in with that method instead.'
+      );
+    case 'auth/network-request-failed':
+      return appendCode('Network error while contacting Firebase. Check your connection and try again.');
     case 'auth/too-many-requests':
-      return 'Too many attempts. Please wait a moment before trying again.';
+      return appendCode('Too many attempts. Please wait a moment before trying again.');
     case 'auth/requires-recent-login':
-      return 'For your security, please sign out and sign back in before deleting your account.';
-    default:
-      return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+      return appendCode('For your security, please sign out and sign back in before deleting your account.');
+    default: {
+      const fallback = error instanceof Error ? error.message : 'Something went wrong. Please try again.';
+      return appendCode(fallback);
+    }
   }
 }
 
@@ -163,9 +207,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [goals, setGoals] = useState<UserGoal[]>([]);
   const [habits, setHabits] = useState<UserHabit[]>([]);
+  const [redirectAuthError, setRedirectAuthError] = useState<string | null>(null);
   const lifeXpRef = useRef<number>(0);
+  const hydratedUidRef = useRef<string | null>(null);
+  const hydratingUidRef = useRef<string | null>(null);
 
   useEffect(() => {
     lifeXpRef.current = profile?.lifeXp ?? 0;
@@ -174,10 +222,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const emailVerificationPending = Boolean(user && !user.emailVerified);
 
   const hydrateUserData = useCallback(
-    async (firebaseUser: User) => {
-      setProfileLoading(true);
+    async (firebaseUser: User, options?: { force?: boolean }) => {
+      const uid = firebaseUser.uid;
+      // Avoid redundant reloads & full-screen spinners when already hydrated for this uid
+      if (!options?.force && (hydratedUidRef.current === uid || hydratingUidRef.current === uid)) {
+        return;
+      }
+      const isInitialHydration = hydratedUidRef.current !== uid;
+      hydratingUidRef.current = uid;
+      setProfileError(null);
+      if (isInitialHydration) {
+        setProfileLoading(true);
+      }
       try {
-        const existingProfile = await getUserProfile(firebaseUser.uid);
+        let existingProfile: UserProfile | null = null;
+        try {
+          existingProfile = await getUserProfile(uid);
+        } catch (firstErr) {
+          const msg = firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
+          if (msg.includes('offline') || msg.includes('unavailable')) {
+            // Re-enable network and retry once after long-polling transport finishes handshaking
+            await enableNetwork(db).catch(() => {});
+            await new Promise((resolve) => window.setTimeout(resolve, 1100));
+            existingProfile = await getUserProfile(uid);
+          } else {
+            throw firstErr;
+          }
+        }
         if (existingProfile) {
           setProfile(existingProfile);
           lifeXpRef.current = existingProfile.lifeXp ?? 0;
@@ -191,21 +262,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (existingProfile.ambient3dEnabled !== undefined) {
             setAmbient3dEnabled(existingProfile.ambient3dEnabled);
           }
+          hydratedUidRef.current = uid;
           const [loadedGoals, loadedHabits] = await Promise.all([
-            listUserGoals(firebaseUser.uid),
-            listUserHabits(firebaseUser.uid),
+            listUserGoals(uid),
+            listUserHabits(uid),
           ]);
           setGoals(loadedGoals);
           setHabits(loadedHabits);
+          // Warm diary vault config header silently in background so switching to Secret Diary is instant
+          if (firebaseUser.emailVerified) {
+            void getDiaryVaultConfig(uid).catch(() => {});
+          }
         } else {
+          hydratedUidRef.current = uid;
           setProfile(null);
           setGoals([]);
           setHabits([]);
         }
       } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err);
+        const isOffline = raw.toLowerCase().includes('offline') || raw.toLowerCase().includes('unavailable');
+        const friendly = isOffline
+          ? `Could not connect to Cloud Firestore for project "${firebaseConfig.projectId || 'my-era-66103'}". Check your internet connection and verify that a Cloud Firestore database is created in Firebase Console (Build → Firestore Database).`
+          : 'Unable to load your profile right now. Please try again.';
+        setProfileError(friendly);
         console.error('Failed to hydrate user data:', err);
-        notify('Sync notice', 'Unable to load your profile right now.', 'warning');
+        notify('Firestore sync notice', friendly, 'warning');
       } finally {
+        if (hydratingUidRef.current === uid) {
+          hydratingUidRef.current = null;
+        }
         setProfileLoading(false);
       }
     },
@@ -220,13 +306,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
+  const retryHydration = useCallback(async () => {
+    if (!auth.currentUser) return;
+    await enableNetwork(db).catch(() => {});
+    await hydrateUserData(auth.currentUser, { force: true });
+  }, [hydrateUserData]);
+
+  const hydrateUserDataRef = useRef(hydrateUserData);
+  useEffect(() => {
+    hydrateUserDataRef.current = hydrateUserData;
+  }, [hydrateUserData]);
+
+  // Complete an explicit redirect fallback sign-in if the user previously clicked it after auth/popup-blocked
+  useEffect(() => {
+    getRedirectResult(auth).catch((err) => {
+      const code = getFirebaseErrorCode(err);
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      setRedirectAuthError(formatAuthError(err, { context: 'google', includeCode: true }));
+    });
+  }, []);
+
+  // Subscribe to Firebase Auth state EXACTLY ONCE — never re-subscribe on theme/profile/tab changes
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser) {
-        void hydrateUserData(nextUser);
+        void hydrateUserDataRef.current(nextUser);
       } else {
+        hydratedUidRef.current = null;
+        hydratingUidRef.current = null;
+        clearDiaryVaultCache();
         setProfile(null);
         setGoals([]);
         setHabits([]);
@@ -234,10 +346,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     });
     return unsubscribe;
-  }, [hydrateUserData]);
+  }, []);
+
+  const clearRedirectAuthError = useCallback(() => {
+    setRedirectAuthError(null);
+  }, []);
 
   const signInWithGoogle = useCallback(async () => {
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
     await signInWithPopup(auth, googleProvider);
+  }, []);
+
+  const signInWithGoogleRedirect = useCallback(async () => {
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
+    await signInWithRedirect(auth, googleProvider);
   }, []);
 
   const registerWithEmail = useCallback(
@@ -277,7 +399,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const verified = Boolean(auth.currentUser.emailVerified);
     setUser(auth.currentUser);
     if (verified) {
-      await hydrateUserData(auth.currentUser);
+      await hydrateUserData(auth.currentUser, { force: true });
       notify('Email verified', 'Welcome to MY ERA.', 'success');
     } else {
       notify('Not verified yet', 'Open the verification link in your email, then tap refresh again.', 'warning');
@@ -287,6 +409,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     await signOut(auth);
+    hydratedUidRef.current = null;
+    hydratingUidRef.current = null;
+    clearDiaryVaultCache();
     setProfile(null);
     setGoals([]);
     setHabits([]);
@@ -744,6 +869,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!currentUser) return;
     await deleteAllUserData(currentUser.uid);
     await deleteUser(currentUser);
+    hydratedUidRef.current = null;
+    hydratingUidRef.current = null;
+    clearDiaryVaultCache();
     setProfile(null);
     setGoals([]);
     setHabits([]);
@@ -756,10 +884,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       profile,
       profileLoading,
+      profileError,
+      retryHydration,
       goals,
       habits,
       emailVerificationPending,
+      redirectAuthError,
+      clearRedirectAuthError,
       signInWithGoogle,
+      signInWithGoogleRedirect,
       registerWithEmail,
       loginWithEmail,
       sendPasswordReset,
@@ -792,10 +925,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       profile,
       profileLoading,
+      profileError,
+      retryHydration,
       goals,
       habits,
       emailVerificationPending,
+      redirectAuthError,
+      clearRedirectAuthError,
       signInWithGoogle,
+      signInWithGoogleRedirect,
       registerWithEmail,
       loginWithEmail,
       sendPasswordReset,

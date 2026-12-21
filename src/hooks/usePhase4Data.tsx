@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { auth } from '../services/firebase';
 import {
   createMemory,
@@ -183,21 +183,34 @@ export function Phase4DataProvider({ children }: { children: React.ReactNode }) 
   const [projects, setProjects] = useState<Project[]>([]);
   const [memories, setMemories] = useState<Memory[]>([]);
 
+  const hydratedUidRef = useRef<string | null>(null);
+  const uid = user?.uid ?? null;
+  const emailVerified = Boolean(user?.emailVerified);
+  const hasProfile = Boolean(profile?.uid);
+
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || !profile) {
-      setDailyLogs([]);
-      setStudySessions([]);
-      setHealthLogs([]);
-      setProjects([]);
-      setMemories([]);
+    if (!authReady || !uid || !emailVerified || !hasProfile) {
+      if (!uid) {
+        hydratedUidRef.current = null;
+        setDailyLogs([]);
+        setStudySessions([]);
+        setHealthLogs([]);
+        setProjects([]);
+        setMemories([]);
+      }
+      return;
+    }
+
+    if (hydratedUidRef.current === uid) {
       return;
     }
 
     let cancelled = false;
     setPhase4Loading(true);
-    loadAllPhase4Collections(user.uid)
+    loadAllPhase4Collections(uid)
       .then((data) => {
         if (cancelled) return;
+        hydratedUidRef.current = uid;
         setDailyLogs(data.dailyLogs);
         setStudySessions(data.studySessions);
         setHealthLogs(data.healthLogs);
@@ -214,7 +227,7 @@ export function Phase4DataProvider({ children }: { children: React.ReactNode }) 
     return () => {
       cancelled = true;
     };
-  }, [authReady, user?.uid, user?.emailVerified, profile?.uid]);
+  }, [authReady, uid, emailVerified, hasProfile]);
 
   const todayDailyLog = useMemo<DailyLog>(() => {
     const found = dailyLogs.find((d) => d.dateKey === todayKey);

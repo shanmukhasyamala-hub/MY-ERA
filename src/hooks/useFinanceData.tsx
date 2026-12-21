@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './useAuth';
 import { useTheme } from './useTheme';
 import { useDailyData } from './useDailyData';
@@ -242,20 +242,29 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [aaConfig, setAaConfig] = useState<AaProviderConfig | null>(null);
   const [aaConfigLoading, setAaConfigLoading] = useState(false);
 
+  const hydratedUidRef = useRef<string | null>(null);
+  const aaLoadedUidRef = useRef<string | null>(null);
+  const uid = user?.uid ?? null;
+  const hasProfile = Boolean(profile?.uid);
+
   const timezone = profile?.timezone || 'UTC';
   const todayKey = useMemo(() => getDateKeyInTimezone(timezone), [timezone]);
   const currentMonthKey = todayKey.slice(0, 7);
 
   const refreshAaConfig = useCallback(async () => {
-    if (!user || emailVerificationPending) {
+    if (!uid || emailVerificationPending) {
+      aaLoadedUidRef.current = null;
       setAaConfig(null);
       return;
     }
-    setAaConfigLoading(true);
+    const isInitial = aaLoadedUidRef.current !== uid;
+    if (isInitial) setAaConfigLoading(true);
     try {
       const cfg = await aaClient.fetchAaProviderConfig();
+      aaLoadedUidRef.current = uid;
       setAaConfig(cfg);
     } catch {
+      aaLoadedUidRef.current = uid;
       setAaConfig({
         configured: false,
         mode: 'manual-only',
@@ -280,18 +289,23 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     } finally {
       setAaConfigLoading(false);
     }
-  }, [user, emailVerificationPending]);
+  }, [uid, emailVerificationPending]);
 
   const refreshFinance = useCallback(async () => {
-    if (!user || !profile || emailVerificationPending) {
-      setBudgets([]);
-      setTransactions([]);
-      setBankConnections([]);
+    if (!uid || !hasProfile || emailVerificationPending) {
+      if (!uid) {
+        hydratedUidRef.current = null;
+        setBudgets([]);
+        setTransactions([]);
+        setBankConnections([]);
+      }
       return;
     }
-    setLoading(true);
+    const isInitial = hydratedUidRef.current !== uid;
+    if (isInitial) setLoading(true);
     try {
-      const data = await financeService.loadAllFinanceCollections(user.uid);
+      const data = await financeService.loadAllFinanceCollections(uid);
+      hydratedUidRef.current = uid;
       setBudgets(data.budgets);
       setTransactions(data.transactions);
       setBankConnections(data.bankConnections);
@@ -304,12 +318,28 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     } finally {
       setLoading(false);
     }
-  }, [user, profile, emailVerificationPending, notify]);
+  }, [uid, hasProfile, emailVerificationPending, notify]);
 
+  // Hydrate finance collections ONCE per logged-in uid (never re-fetch on XP/theme/profile updates)
   useEffect(() => {
-    void refreshFinance();
-    void refreshAaConfig();
-  }, [refreshFinance, refreshAaConfig]);
+    if (!uid || !hasProfile || emailVerificationPending) {
+      if (!uid) {
+        hydratedUidRef.current = null;
+        aaLoadedUidRef.current = null;
+        setBudgets([]);
+        setTransactions([]);
+        setBankConnections([]);
+        setAaConfig(null);
+      }
+      return;
+    }
+    if (hydratedUidRef.current !== uid) {
+      void refreshFinance();
+    }
+    if (aaLoadedUidRef.current !== uid) {
+      void refreshAaConfig();
+    }
+  }, [uid, hasProfile, emailVerificationPending, refreshFinance, refreshAaConfig]);
 
   // Handle RBI Account Aggregator redirect callback parameters cleanly
   useEffect(() => {

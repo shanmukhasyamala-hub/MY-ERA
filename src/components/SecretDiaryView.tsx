@@ -45,7 +45,9 @@ import {
   deleteEncryptedDiaryEntry,
   deleteSingleDiaryMediaBlob,
   downloadAndDecryptDiaryMedia,
+  getCachedDiaryVaultConfig,
   getDiaryVaultConfig,
+  hasCachedDiaryVaultConfig,
   listAndDecryptDiaryEntries,
   permanentlyWipeEntireDiaryVault,
   updateDiaryVaultConfig,
@@ -197,8 +199,13 @@ export const SecretDiaryView: React.FC = () => {
   const todayKey = useMemo(() => getDateKeyInTimezone(timezone), [timezone]);
 
   // Vault Header & In-Memory CryptoKey (NEVER persisted to storage)
-  const [config, setConfig] = useState<DiaryVaultConfig | null>(null);
-  const [loadingConfig, setLoadingConfig] = useState(true);
+  const uid = user?.uid ?? null;
+  const [config, setConfig] = useState<DiaryVaultConfig | null>(() =>
+    uid && hasCachedDiaryVaultConfig(uid) ? getCachedDiaryVaultConfig(uid) : null
+  );
+  const [loadingConfig, setLoadingConfig] = useState<boolean>(() =>
+    uid ? !hasCachedDiaryVaultConfig(uid) : false
+  );
   const [unlocked, setUnlocked] = useState(false);
   const vaultKeyRef = useRef<CryptoKey | null>(null);
 
@@ -316,18 +323,24 @@ export const SecretDiaryView: React.FC = () => {
     [notify, revokeAllMediaUrls, stopVoiceRecordingCleanup]
   );
 
-  // Load vault config header on mount / user change
+  // Load vault config header on mount / uid change (instant from cache, silent background verify)
   useEffect(() => {
     let active = true;
-    if (!user) return;
-    setLoadingConfig(true);
-    getDiaryVaultConfig(user.uid)
+    if (!uid) return;
+    const isCached = hasCachedDiaryVaultConfig(uid);
+    if (isCached) {
+      setConfig(getCachedDiaryVaultConfig(uid));
+      setLoadingConfig(false);
+    } else {
+      setLoadingConfig(true);
+    }
+    getDiaryVaultConfig(uid)
       .then((cfg) => {
         if (!active) return;
         setConfig(cfg);
       })
       .catch(() => {
-        if (!active) return;
+        if (!active || isCached) return;
         setConfig(null);
       })
       .finally(() => {
@@ -337,7 +350,7 @@ export const SecretDiaryView: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [uid]);
 
   // Wipe key & revoke decrypted ObjectURLs whenever user navigates away or unmounts
   useEffect(() => {

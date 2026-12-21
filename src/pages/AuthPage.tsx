@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  ExternalLink,
   KeyRound,
   LogOut,
   Mail,
@@ -11,7 +12,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
-import { formatAuthError, useAuth } from '../hooks/useAuth';
+import { formatAuthError, getFirebaseErrorCode, useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { CompanionAvatar } from '../components/CompanionAvatar';
 
@@ -29,7 +30,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const {
     user,
     emailVerificationPending,
+    redirectAuthError,
+    clearRedirectAuthError,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     registerWithEmail,
     loginWithEmail,
     sendPasswordReset,
@@ -44,20 +48,58 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googlePopupBlocked, setGooglePopupBlocked] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (redirectAuthError) {
+      setErrorMsg(redirectAuthError);
+      const match = redirectAuthError.match(/\[(auth\/[^\]]+)\]/);
+      setErrorCode(match ? match[1] : null);
+      clearRedirectAuthError();
+    }
+  }, [redirectAuthError, clearRedirectAuthError]);
 
   const handleGoogleSignIn = async () => {
     playThemeTapSound();
     setErrorMsg(null);
+    setErrorCode(null);
     setInfoMsg(null);
-    setSubmitting(true);
+    setGooglePopupBlocked(false);
+    setGoogleBusy(true);
     try {
       await signInWithGoogle();
     } catch (err) {
-      setErrorMsg(formatAuthError(err));
+      const code = getFirebaseErrorCode(err);
+      // Quietly reset loading state when the user closes or cancels the popup
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        setGooglePopupBlocked(true);
+      }
+      setErrorCode(code);
+      setErrorMsg(formatAuthError(err, { context: 'google', includeCode: true }));
     } finally {
-      setSubmitting(false);
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleGoogleRedirectFallback = async () => {
+    playThemeTapSound();
+    setErrorMsg(null);
+    setErrorCode(null);
+    setGoogleBusy(true);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (err) {
+      const code = getFirebaseErrorCode(err);
+      setErrorCode(code);
+      setErrorMsg(formatAuthError(err, { context: 'google', includeCode: true }));
+      setGoogleBusy(false);
     }
   };
 
@@ -356,6 +398,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           playThemeTapSound();
                           setMode(tab.id);
                           setErrorMsg(null);
+                          setErrorCode(null);
+                          setGooglePopupBlocked(false);
                           setInfoMsg(null);
                         }}
                         className="flex-1 px-3 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
@@ -371,12 +415,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   })}
                 </div>
 
-                {/* Google Sign-In Primary Option */}
+                {/* Google Sign-In Primary Option (Popup-First Flow) */}
                 {mode !== 'reset' && (
                   <>
                     <button
                       type="button"
-                      disabled={submitting}
+                      disabled={submitting || googleBusy}
                       onClick={handleGoogleSignIn}
                       className="w-full flex items-center justify-center gap-3 px-4 py-3 text-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-60 whitespace-nowrap"
                       style={{
@@ -404,8 +448,26 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96Z"
                         />
                       </svg>
-                      <span>Continue with Google</span>
+                      <span>{googleBusy ? 'Opening Google sign-in...' : 'Continue with Google'}</span>
                     </button>
+
+                    {googlePopupBlocked && (
+                      <button
+                        type="button"
+                        disabled={submitting || googleBusy}
+                        onClick={handleGoogleRedirectFallback}
+                        className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-60 whitespace-nowrap"
+                        style={{
+                          backgroundColor: 'var(--era-accent-soft)',
+                          color: 'var(--era-text-primary)',
+                          border: '1px solid var(--era-accent)',
+                          borderRadius: 'var(--era-radius-button)',
+                        }}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span>Popup blocked? Continue with Google via Redirect</span>
+                      </button>
+                    )}
 
                     <div className="flex items-center gap-3">
                       <span className="h-px flex-1" style={{ backgroundColor: 'var(--era-border)' }} />
@@ -419,6 +481,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
                 {errorMsg && (
                   <div
+                    role="alert"
                     className="p-3.5 text-xs leading-relaxed flex items-start gap-2.5"
                     style={{
                       backgroundColor: 'rgba(239, 68, 68, 0.12)',
@@ -430,7 +493,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       className="w-4 h-4 shrink-0 mt-0.5"
                       style={{ color: 'var(--era-danger)' }}
                     />
-                    <span>{errorMsg}</span>
+                    <div className="space-y-1">
+                      <p>{errorMsg}</p>
+                      {errorCode && (
+                        <p className="text-[11px] font-semibold era-mono opacity-85">
+                          Firebase code: {errorCode}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 )}
 

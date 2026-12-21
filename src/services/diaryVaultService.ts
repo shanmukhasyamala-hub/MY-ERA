@@ -38,13 +38,32 @@ import type {
 const MAX_MEDIA_BYTES = 12 * 1024 * 1024; // 12 MB cap per encrypted attachment
 
 // --- Vault Header Config (users/{uid}/diaryVault/config) ---
+// Cached in-memory per uid (metadata header only; never caches derived CryptoKey or decrypted text)
+const vaultConfigCache = new Map<string, DiaryVaultConfig | null>();
+
+export function hasCachedDiaryVaultConfig(uid: string): boolean {
+  return vaultConfigCache.has(uid);
+}
+
+export function getCachedDiaryVaultConfig(uid: string): DiaryVaultConfig | null {
+  return vaultConfigCache.get(uid) ?? null;
+}
+
+export function clearDiaryVaultCache(uid?: string): void {
+  if (uid) {
+    vaultConfigCache.delete(uid);
+  } else {
+    vaultConfigCache.clear();
+  }
+}
 
 export async function getDiaryVaultConfig(uid: string): Promise<DiaryVaultConfig | null> {
   const path = `users/${uid}/diaryVault/config`;
   try {
     const snap = await getDoc(doc(db, 'users', uid, 'diaryVault', 'config'));
-    if (!snap.exists()) return null;
-    return snap.data() as DiaryVaultConfig;
+    const cfg = snap.exists() ? (snap.data() as DiaryVaultConfig) : null;
+    vaultConfigCache.set(uid, cfg);
+    return cfg;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -65,7 +84,9 @@ export async function saveNewDiaryVaultConfig(
   try {
     await setDoc(doc(db, 'users', uid, 'diaryVault', 'config'), payload);
     const fresh = await getDoc(doc(db, 'users', uid, 'diaryVault', 'config'));
-    return fresh.data() as DiaryVaultConfig;
+    const cfg = fresh.data() as DiaryVaultConfig;
+    vaultConfigCache.set(uid, cfg);
+    return cfg;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -93,6 +114,10 @@ export async function updateDiaryVaultConfig(
       ...updates,
       updatedAt: serverTimestamp(),
     });
+    const cached = vaultConfigCache.get(uid);
+    if (cached) {
+      vaultConfigCache.set(uid, { ...cached, ...updates });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -334,6 +359,7 @@ export async function permanentlyWipeEntireDiaryVault(uid: string): Promise<void
 
     // Wipe vault config document
     await deleteDoc(doc(db, 'users', uid, 'diaryVault', 'config'));
+    vaultConfigCache.set(uid, null);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, entriesPath);
   }

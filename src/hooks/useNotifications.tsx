@@ -82,6 +82,10 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
   );
 
   const evaluatedKeysRef = useRef<Set<string>>(new Set());
+  const hydratedUidRef = useRef<string | null>(null);
+  const uid = user?.uid ?? null;
+  const emailVerified = Boolean(user?.emailVerified);
+  const hasProfile = Boolean(profile?.uid);
 
   const preferences = useMemo(
     () => normalizeNotificationPreferences(profile?.notificationPreferences),
@@ -94,17 +98,22 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
   );
 
   const refreshNotifications = useCallback(async () => {
-    if (!user || !user.emailVerified || !profile) {
-      setNotifications([]);
-      setDevices([]);
+    if (!uid || !emailVerified || !hasProfile) {
+      if (!uid) {
+        hydratedUidRef.current = null;
+        setNotifications([]);
+        setDevices([]);
+      }
       return;
     }
-    setLoading(true);
+    const isInitial = hydratedUidRef.current !== uid;
+    if (isInitial) setLoading(true);
     try {
       const [loadedNotifs, loadedDevices] = await Promise.all([
-        listUserNotifications(user.uid),
-        listUserDevices(user.uid),
+        listUserNotifications(uid),
+        listUserDevices(uid),
       ]);
+      hydratedUidRef.current = uid;
       setNotifications(loadedNotifs);
       setDevices(loadedDevices);
       loadedNotifs.forEach((n) => {
@@ -115,23 +124,27 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     } finally {
       setLoading(false);
     }
-  }, [user, profile]);
+  }, [uid, emailVerified, hasProfile]);
 
-  // Hydrate notification history & devices once authenticated
+  // Hydrate notification history & devices ONCE per logged-in uid
   useEffect(() => {
-    if (!user || !user.emailVerified || !profile) {
-      setNotifications([]);
-      setDevices([]);
-      evaluatedKeysRef.current.clear();
+    if (!uid || !emailVerified || !hasProfile) {
+      if (!uid) {
+        hydratedUidRef.current = null;
+        setNotifications([]);
+        setDevices([]);
+        evaluatedKeysRef.current.clear();
+      }
       return;
     }
+    if (hydratedUidRef.current === uid) return;
     setPermission(getBrowserNotificationPermission());
     void refreshNotifications();
-  }, [user, profile, refreshNotifications]);
+  }, [uid, emailVerified, hasProfile, refreshNotifications]);
 
   // Attach foreground FCM listener ONLY if permission is already granted (never prompts on load!)
   useEffect(() => {
-    if (!user || !profile || permission !== 'granted') return;
+    if (!uid || !hasProfile || permission !== 'granted') return;
     let active = true;
     let unsub: (() => void) | undefined;
 
@@ -140,7 +153,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       notify(payload.title, payload.body, 'info');
       const validType: NotificationType =
         (payload.type as NotificationType) || 'task_reminder';
-      void createUserNotification(user.uid, {
+      void createUserNotification(uid, {
         type: validType,
         title: payload.title,
         body: payload.body,
@@ -164,7 +177,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       active = false;
       if (unsub) unsub();
     };
-  }, [user, profile, permission, theme.id, notify]);
+  }, [uid, hasProfile, permission, theme.id, notify]);
 
   const updateNotificationPreferences = useCallback(
     async (next: NotificationPreferences) => {

@@ -1508,7 +1508,7 @@ export const MyMoneyView: React.FC<MyMoneyViewProps> = ({
             </label>
           </div>
 
-          {loading ? (
+          {loading && filteredTransactions.length === 0 ? (
             <p className="text-xs py-6 text-center" style={{ color: 'var(--era-text-muted)' }}>
               Loading transactions...
             </p>

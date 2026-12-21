@@ -28,6 +28,9 @@ const EraAppContent: React.FC = () => {
     user,
     profile,
     profileLoading,
+    profileError,
+    retryHydration,
+    logout,
     emailVerificationPending,
     switchUniverseAndPersist,
     updateThemeTogglesAndPersist,
@@ -51,7 +54,7 @@ const EraAppContent: React.FC = () => {
           setManualStage('app');
           setHasSeenSessionRedirect(true);
         }
-      } else {
+      } else if (!profileError) {
         setManualStage('onboarding');
         setHasSeenSessionRedirect(true);
       }
@@ -64,6 +67,7 @@ const EraAppContent: React.FC = () => {
     user,
     profile,
     profileLoading,
+    profileError,
     emailVerificationPending,
     hasSeenSessionRedirect,
     manualStage,
@@ -141,6 +145,81 @@ const EraAppContent: React.FC = () => {
           <p className="text-xs" style={{ color: 'var(--era-text-muted)' }}>
             {theme.vocabulary.loadingPhrase}
           </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (user && !emailVerificationPending && !profile && profileError) {
+    return (
+      <div
+        className="min-h-screen flex items-center justify-center p-6"
+        style={{
+          backgroundColor: 'var(--era-canvas)',
+          color: 'var(--era-text-primary)',
+        }}
+      >
+        <div
+          className="w-full max-w-lg p-6 space-y-4"
+          style={{
+            backgroundColor: 'var(--era-surface)',
+            border: '1.5px solid var(--era-border-strong)',
+            borderRadius: 'var(--era-radius-card)',
+            boxShadow: 'var(--era-card-shadow)',
+          }}
+        >
+          <div className="space-y-1.5">
+            <p className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--era-warning)' }}>
+              Cloud Firestore Connection Needed
+            </p>
+            <h1 className="text-xl font-extrabold era-display">Unable to reach your database</h1>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--era-text-secondary)' }}>
+              {profileError}
+            </p>
+          </div>
+          <div
+            className="p-3.5 text-xs space-y-1.5"
+            style={{
+              backgroundColor: 'var(--era-surface-alt)',
+              border: '1px solid var(--era-border)',
+              borderRadius: 'var(--era-radius-input)',
+              color: 'var(--era-text-secondary)',
+            }}
+          >
+            <p className="font-semibold" style={{ color: 'var(--era-text-primary)' }}>
+              Quick Firebase Console check:
+            </p>
+            <p>1. Open Firebase Console → Build → Firestore Database and make sure a <code>(default)</code> database is created.</p>
+            <p>2. Publish your <code>firestore.rules</code> under the Rules tab.</p>
+            <p>3. Click Retry Connection below.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => void retryHydration()}
+              className="px-4 py-2 text-xs font-semibold"
+              style={{
+                backgroundColor: 'var(--era-accent)',
+                color: 'var(--era-accent-text)',
+                borderRadius: 'var(--era-radius-button)',
+              }}
+            >
+              Retry Connection
+            </button>
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="px-4 py-2 text-xs font-semibold"
+              style={{
+                backgroundColor: 'var(--era-surface-alt)',
+                color: 'var(--era-text-primary)',
+                border: '1px solid var(--era-border)',
+                borderRadius: 'var(--era-radius-button)',
+              }}
+            >
+              Sign Out
+            </button>
+          </div>
         </div>
       </div>
     );
