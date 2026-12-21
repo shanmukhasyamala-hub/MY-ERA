@@ -1,0 +1,380 @@
+@import "tailwindcss";
+
+:root {
+  --era-canvas: #050a18;
+  --era-surface: #0c1530;
+  --era-surface-alt: #142147;
+  --era-border: rgba(125, 211, 252, 0.24);
+  --era-border-strong: rgba(56, 189, 248, 0.56);
+  --era-text-primary: #f1f6fc;
+  --era-text-secondary: #c8d7eb;
+  --era-text-muted: #8fa7c9;
+  --era-accent: #38bdf8;
+  --era-accent-hover: #7dd3fc;
+  --era-accent-text: #04152a;
+  --era-accent-soft: rgba(56, 189, 248, 0.16);
+  --era-secondary: #a78bfa;
+  --era-success: #34d399;
+  --era-warning: #fbbf24;
+  --era-danger: #f87171;
+  --era-header-bg: #091126;
+  --era-header-text: #f1f6fc;
+  --era-header-muted: #93add0;
+  --era-dock-bg: #0c1632;
+  --era-dock-border: rgba(56, 189, 248, 0.48);
+  --era-dock-text: #e0f2fe;
+  --era-card-shadow: 0 14px 36px rgba(2, 6, 20, 0.58);
+  --era-scene-bg: radial-gradient(ellipse at 20% 15%, #1c194a 0%, #091028 45%, #040814 100%);
+  --era-font-display: 'Outfit', sans-serif;
+  --era-font-body: 'Plus Jakarta Sans', sans-serif;
+  --era-font-mono: 'JetBrains Mono', monospace;
+  --era-radius-card: 16px;
+  --era-radius-button: 10px;
+  --era-radius-input: 10px;
+
+  /* Unified theme aliases */
+  --bg-scene: var(--era-scene-bg);
+  --card-bg: var(--era-surface);
+  --card-border: var(--era-border-strong);
+  --card-shadow: var(--era-card-shadow);
+  --text-primary: var(--era-text-primary);
+  --text-muted: var(--era-text-muted);
+  --accent-primary: var(--era-accent);
+  --accent-secondary: var(--era-secondary);
+  --font-heading: var(--era-font-display);
+  --font-body: var(--era-font-body);
+  --radius: var(--era-radius-card);
+  --dock-bg: var(--era-dock-bg);
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--era-canvas);
+  color: var(--era-text-primary);
+  font-family: var(--era-font-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.era-display {
+  font-family: var(--era-font-display);
+  text-wrap: balance;
+}
+
+.era-mono {
+  font-family: var(--era-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom desktop cursor integration — automatically ignored on touch devices */
+@media (hover: hover) and (pointer: fine) {
+  body.era-custom-cursor-active,
+  body.era-custom-cursor-active a,
+  body.era-custom-cursor-active button,
+  body.era-custom-cursor-active [role="button"],
+  body.era-custom-cursor-active select,
+  body.era-custom-cursor-active label {
+    cursor: var(--era-cursor, auto);
+  }
+}
+
+/* ============================================================================
+   10 LIVING UNIVERSE CARD & BUTTON ARCHITECTURES (APPLIES ACROSS ALL PAGES)
+   ============================================================================ */
+
+/* 1. Retro Arcade — Beveled 8-bit neon pixel frame */
+.era-card-retro-3d {
+  position: relative;
+  border: 2px solid #56d4ff;
+  box-shadow: 0 0 0 2px #13102e, 0 0 0 4px rgba(255, 77, 148, 0.65), 0 12px 28px rgba(4, 2, 16, 0.7);
+}
+
+/* 2. Space Odyssey — Translucent glowing cyan nebula glass */
+.era-card-nebula-glass {
+  position: relative;
+  border: 1.5px solid rgba(56, 189, 248, 0.42);
+  box-shadow: 0 14px 36px rgba(2, 6, 20, 0.58), 0 0 20px rgba(56, 189, 248, 0.12), inset 0 1px 0 rgba(186, 230, 253, 0.16);
+}
+[data-theme="space-odyssey"] .era-card-nebula-glass:hover {
+  border-color: rgba(125, 211, 252, 0.72);
+  box-shadow: 0 16px 40px rgba(2, 6, 20, 0.66), 0 0 28px rgba(56, 189, 248, 0.24);
+}
+
+/* 3. Pastel Scrapbook — Paper note with pastel washi tape strip */
+.era-card-polaroid-note {
+  position: relative;
+  border: 1.5px solid #e3cfc2;
+  box-shadow: 0 8px 22px rgba(96, 68, 56, 0.1), 0 2px 4px rgba(96, 68, 56, 0.06);
+}
+[data-theme="pastel-scrapbook"] .era-card-polaroid-note::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  transform: translateX(-50%) rotate(-1.5deg);
+  width: 68px;
+  height: 14px;
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(243, 182, 198, 0.82),
+    rgba(243, 182, 198, 0.82) 6px,
+    rgba(255, 244, 247, 0.88) 6px,
+    rgba(255, 244, 247, 0.88) 12px
+  );
+  border-radius: 2px;
+  box-shadow: 0 1px 3px rgba(74, 55, 49, 0.14);
+  pointer-events: none;
+}
+
+/* 4. Comic Heroes — Bold ink comic panel with hard drop shadow */
+.era-card-comic-ink {
+  position: relative;
+  border: 3px solid #0f172a;
+  box-shadow: 6px 6px 0px #0f172a;
+}
+
+/* 5. Enchanted Studio — Frosted cream botanical card with soft leaf accents */
+.era-card-painted-soft {
+  position: relative;
+  border: 1.5px solid #95b892;
+  box-shadow: 0 12px 30px rgba(42, 74, 56, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+[data-theme="enchanted-studio"] .era-card-painted-soft::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 18px;
+  height: 18px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M3 16 C4 8 10 3 17 3 C16 10 12 15 3 16 Z' fill='%238eb88a' opacity='0.55'/%3E%3Cpath d='M4 15 L15 5' stroke='%232c7a53' stroke-width='1.1' opacity='0.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+/* 6. Grand Alpine Chalet — Slate-charcoal & antique brass double trim */
+.era-card-chalet-slate {
+  position: relative;
+  border: 1.5px solid #d6a156;
+  box-shadow: 0 14px 36px rgba(6, 9, 16, 0.56), inset 0 0 0 3px rgba(214, 161, 86, 0.12);
+}
+
+/* 7. Vinyl Record Shop — Vintage cream LP sleeve on tungsten store */
+.era-card-vinyl-sleeve {
+  position: relative;
+  border: 2px solid #8c5a3c;
+  box-shadow: 0 14px 34px rgba(10, 5, 2, 0.55), inset 0 0 0 3px rgba(203, 179, 149, 0.42);
+}
+
+/* 8. Storybook Treehouse — Carved wooden signboard frame */
+.era-card-wooden-sign {
+  position: relative;
+  border: 3px solid #7a4b27;
+  box-shadow: 0 6px 0px rgba(92, 54, 24, 0.32), 0 14px 28px rgba(40, 28, 12, 0.18), inset 0 0 0 2px rgba(255, 250, 232, 0.6);
+}
+
+/* 9. Parisian Corner Bakery — Dusty rose & buttercream patisserie menu frame */
+.era-card-bakery-menu {
+  position: relative;
+  border: 1.5px solid #cf8c95;
+  box-shadow: 0 10px 28px rgba(112, 68, 56, 0.14), inset 0 0 0 3px rgba(235, 206, 198, 0.45);
+}
+
+/* 10. The Cat & Mouse Chase — Wood-framed vintage cartoon cel */
+.era-card-vintage-cel {
+  position: relative;
+  border: 3px solid #7a4f2b;
+  box-shadow: 0 6px 0px rgba(110, 71, 38, 0.36), 0 14px 28px rgba(56, 36, 16, 0.18), inset 0 0 0 2px #d9edf7;
+}
+
+.era-card-default {
+  border: 1px solid var(--era-border);
+  box-shadow: var(--era-card-shadow);
+}
+
+/* Alternating Grand Alpine Chalet Cashmere-Cream Showcase Card */
+.era-chalet-cream-card {
+  --era-surface: #f6efe4;
+  --era-surface-alt: #eae0cf;
+  --era-border: rgba(120, 92, 54, 0.24);
+  --era-border-strong: #c89448;
+  --era-text-primary: #1c2432;
+  --era-text-secondary: #414d60;
+  --era-text-muted: #5c6678;
+  --era-accent: #b86f1c;
+  --era-accent-text: #ffffff;
+  --era-accent-soft: rgba(184, 111, 28, 0.14);
+  background-color: #f6efe4 !important;
+  color: #1c2432 !important;
+  border: 1.5px solid #c89448;
+  box-shadow: 0 14px 36px rgba(6, 9, 16, 0.52), inset 0 0 0 3px rgba(200, 148, 72, 0.16);
+}
+
+/* Alternating Cat & Mouse Sky-Blue Vintage Cel Card */
+.era-cel-sky-card {
+  --era-surface: #e6f3fb;
+  --era-surface-alt: #ffffff;
+  background-color: #e6f3fb !important;
+}
+
+/* Alternating Storybook Treehouse Leafy-Green Branch Card */
+.era-treehouse-leaf-card {
+  --era-surface: #dfecc3;
+  --era-surface-alt: #f7f3dd;
+  background-color: #dfecc3 !important;
+}
+
+/* ============================================================================
+   THEME BUTTON ARCHITECTURES
+   ============================================================================ */
+
+.era-btn-chunky-3d {
+  border: 2px solid #56d4ff;
+  box-shadow: 0 3px 0px #ff4d94;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.era-btn-chunky-3d:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0px #ff4d94;
+}
+
+.era-btn-comic-slam {
+  border: 2px solid #0f172a;
+  box-shadow: 3px 3px 0px #0f172a;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.era-btn-comic-slam:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0px #0f172a;
+}
+
+.era-btn-wood-press {
+  border: 2px solid #5c371b;
+  box-shadow: 0 3px 0px rgba(92, 55, 27, 0.55);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.era-btn-wood-press:active {
+  transform: translateY(2px);
+}
+
+.era-btn-brass-trim {
+  border: 1.5px solid #f0c37e;
+  box-shadow: 0 4px 14px rgba(227, 154, 70, 0.25);
+}
+
+/* ============================================================================
+   SCENIC TEXTURE & PATTERN OVERLAYS
+   ============================================================================ */
+
+/* Retro Arcade CRT scanlines */
+.era-crt-scanlines {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.22) 3px,
+    rgba(0, 0, 0, 0.22) 4px
+  );
+}
+
+/* Comic Heroes halftone dots */
+.era-halftone-overlay {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1.2px, transparent 1.2px);
+  background-size: 11px 11px;
+}
+
+/* Pastel Scrapbook graph & dot stationery grid */
+.era-scrapbook-grid {
+  background-image:
+    linear-gradient(rgba(181, 134, 122, 0.11) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(181, 134, 122, 0.11) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Parisian striped cafe awning */
+.era-bakery-awning {
+  background-image: repeating-linear-gradient(
+    90deg,
+    #d6838d 0px,
+    #d6838d 34px,
+    #fff7ec 34px,
+    #fff7ec 68px
+  );
+}
+
+/* Cat & Mouse vintage cream floral wallpaper */
+.era-vintage-wallpaper {
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(176, 155, 118, 0.12) 0px,
+      rgba(176, 155, 118, 0.12) 2px,
+      transparent 2px,
+      transparent 38px
+    ),
+    radial-gradient(circle at 19px 22px, rgba(196, 136, 118, 0.18) 3px, transparent 3.5px),
+    radial-gradient(circle at 19px 62px, rgba(116, 156, 128, 0.16) 2.5px, transparent 3px);
+  background-size: 38px 80px;
+}
+
+/* Slow spinning vinyl groove animation */
+@keyframes era-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.era-spin-vinyl {
+  animation: era-spin-slow 14s linear infinite;
+}
+
+/* Inner-page header placards: guarantees crisp readability over all 10 full-bleed scenic backdrops */
+#era-main-content:not([data-view="overview"]):not([data-view="universes"]):not([data-view="diary"]):not([data-view="rewards"]) > div > div:first-child:has(h1) {
+  background-color: var(--era-surface);
+  color: var(--era-text-primary);
+  border: 1.5px solid var(--era-border-strong);
+  border-radius: var(--era-radius-card);
+  box-shadow: var(--era-card-shadow);
+  padding: 1rem 1.25rem;
+}
+
+[data-theme="comic-heroes"] #era-main-content:not([data-view="overview"]):not([data-view="universes"]):not([data-view="diary"]):not([data-view="rewards"]) > div > div:first-child:has(h1) {
+  border: 3px solid #0f172a;
+  box-shadow: 6px 6px 0px #0f172a;
+}
+
+[data-theme="retro-arcade"] #era-main-content:not([data-view="overview"]):not([data-view="universes"]):not([data-view="diary"]):not([data-view="rewards"]) > div > div:first-child:has(h1) {
+  border: 2px solid #56d4ff;
+  box-shadow: 0 0 0 2px #13102e, 0 0 0 4px rgba(255, 77, 148, 0.55), 0 10px 24px rgba(4, 2, 16, 0.65);
+}
+
+/* Accessibility focus rings */
+:focus-visible {
+  outline: 2px solid var(--era-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

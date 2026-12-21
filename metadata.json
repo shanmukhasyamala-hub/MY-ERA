@@ -1,0 +1,6 @@
+{
+  "name": "MY ERA",
+  "description": "Every Moment. Every Goal. Every Version of You. A multi-user, multi-universe personal life management studio with 10 interactive themes, custom cursors, companion guides, and secure cloud persistence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

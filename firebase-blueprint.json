@@ -1,0 +1,663 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private personal profile, universe theme selection, companion archetype, life XP, dashboard layout, semester dates, and life management preferences for a MY ERA user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "birthday": { "type": "string", "maxLength": 20 },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "language": { "type": "string", "maxLength": 32 },
+        "interests": { "type": "array", "description": "Up to 12 user interest strings" },
+        "selectedUniverse": {
+          "type": "string",
+          "enum": [
+            "retro-arcade",
+            "space-odyssey",
+            "pastel-scrapbook",
+            "comic-heroes",
+            "enchanted-studio",
+            "alpine-chalet",
+            "vinyl-shop",
+            "storybook-treehouse",
+            "parisian-bakery",
+            "cat-mouse-chase"
+          ]
+        },
+        "companionArchetype": { "type": "string", "maxLength": 64 },
+        "lifeAreas": { "type": "array", "description": "Up to 12 selected life management areas" },
+        "habitPreferences": { "type": "array", "description": "Up to 12 habit preference labels" },
+        "attendanceTarget": { "type": "number", "description": "Semester attendance target percentage (0-100, default 75)" },
+        "monthlyBudget": { "type": "number", "description": "Monthly budget target amount (0-100000000)" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "onboardingCompleted": { "type": "boolean" },
+        "onboardingSkipped": { "type": "boolean" },
+        "chiptuneAudioEnabled": { "type": "boolean" },
+        "customCursorEnabled": { "type": "boolean" },
+        "lifeXp": { "type": "number" },
+        "semesterStartDate": { "type": "string", "maxLength": 20 },
+        "semesterEndDate": { "type": "string", "maxLength": 20 },
+        "nextExamName": { "type": "string", "maxLength": 80 },
+        "nextExamDate": { "type": "string", "maxLength": 20 },
+        "dashboardLayout": { "type": "array", "description": "Ordered list of up to 6 Bento card IDs" },
+        "hiddenWidgets": { "type": "array", "description": "List of up to 6 hidden Bento card IDs" },
+        "ambient3dEnabled": { "type": "boolean" },
+        "sfxEnabled": { "type": "boolean" },
+        "gamification": {
+          "type": "object",
+          "description": "Claimed daily/weekly mission keys and equipped unlockable theme decorations"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "selectedUniverse",
+        "companionArchetype",
+        "timezone",
+        "language",
+        "interests",
+        "lifeAreas",
+        "habitPreferences",
+        "attendanceTarget",
+        "monthlyBudget",
+        "currency",
+        "onboardingCompleted",
+        "onboardingSkipped",
+        "chiptuneAudioEnabled",
+        "customCursorEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserGoal": {
+      "title": "UserGoal",
+      "description": "A personal goal stored privately under users/{uid}/goals/{goalId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "lifeArea": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetDate": { "type": "string", "maxLength": 20 },
+        "progress": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "completed", "archived"] },
+        "category": {
+          "type": "string",
+          "enum": [
+            "short-term",
+            "long-term",
+            "career",
+            "financial",
+            "personal-development",
+            "education",
+            "fitness",
+            "travel"
+          ]
+        },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 120000 },
+        "boardOrder": { "type": "number" },
+        "milestones": { "type": "array", "description": "Up to 15 goal milestone maps" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "title", "lifeArea", "targetDate", "progress", "status", "createdAt", "updatedAt"]
+    },
+    "UserHabit": {
+      "title": "UserHabit",
+      "description": "A recurring personal habit stored privately under users/{uid}/habits/{habitId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "cadence": { "type": "string", "enum": ["daily", "weekdays", "weekly", "custom"] },
+        "customDays": { "type": "array", "description": "Up to 7 weekday indices (0-6)" },
+        "streak": { "type": "number" },
+        "completedToday": { "type": "boolean" },
+        "lastCompletedDate": { "type": "string", "maxLength": 12 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "title", "cadence", "streak", "completedToday", "createdAt", "updatedAt"]
+    },
+    "HabitLog": {
+      "title": "HabitLog",
+      "description": "Daily completion record for a habit in the user's timezone.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "habitId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "habitId", "dateKey", "completed", "createdAt", "updatedAt"]
+    },
+    "UserTask": {
+      "title": "UserTask",
+      "description": "Priority task / daily quest stored under users/{uid}/tasks/{taskId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "completed": { "type": "boolean" },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "lifeArea": { "type": "string", "maxLength": 60 },
+        "xpReward": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "title", "priority", "completed", "dueDate", "lifeArea", "xpReward", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Academic course/subject with live attendance counters and customizable minimum target %.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "code": { "type": "string", "maxLength": 24 },
+        "room": { "type": "string", "maxLength": 48 },
+        "faculty": { "type": "string", "maxLength": 64 },
+        "targetPercentage": { "type": "number" },
+        "attendedCount": { "type": "number" },
+        "bunkedCount": { "type": "number" },
+        "cancelledCount": { "type": "number" },
+        "color": { "type": "string", "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "name", "code", "room", "faculty", "targetPercentage", "attendedCount", "bunkedCount", "cancelledCount", "color", "createdAt", "updatedAt"]
+    },
+    "TimetableSlot": {
+      "title": "TimetableSlot",
+      "description": "Weekly recurring class slot linked to a subject.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "dayOfWeek": { "type": "number" },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "room": { "type": "string", "maxLength": 48 },
+        "faculty": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "subjectId", "subjectName", "dayOfWeek", "startTime", "endTime", "room", "faculty", "createdAt", "updatedAt"]
+    },
+    "AttendanceLog": {
+      "title": "AttendanceLog",
+      "description": "Per-session attendance record (attended, bunked, or cancelled).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slotId": { "type": "string", "maxLength": 128 },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "status": { "type": "string", "enum": ["attended", "bunked", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "subjectId", "slotId", "dateKey", "status", "createdAt", "updatedAt"]
+    },
+    "Medication": {
+      "title": "Medication",
+      "description": "Daily medicine or supplement schedule with dosage and pill inventory tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "dosage": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "schedule": { "type": "array", "description": "Up to 6 daily dose slots (Morning, Afternoon, Night, or HH:MM)" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "remainingPills": { "type": "number" },
+        "lowStockThreshold": { "type": "number" },
+        "remindersEnabled": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "name", "dosage", "schedule", "startDate", "endDate", "remainingPills", "lowStockThreshold", "remindersEnabled", "notes", "createdAt", "updatedAt"]
+    },
+    "MedicationLog": {
+      "title": "MedicationLog",
+      "description": "Daily medication dose log with taken/skipped status and timestamp.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "medicationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "slotLabel": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["taken", "skipped"] },
+        "loggedAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "medicationId", "dateKey", "slotLabel", "status", "loggedAtIso", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Personal expense entry tied to monthly budget tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "title", "amount", "category", "dateKey", "createdAt", "updatedAt"]
+    },
+    "QuickNote": {
+      "title": "QuickNote",
+      "description": "Quick text or voice-transcribed brain dump note.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "source": { "type": "string", "enum": ["text", "voice"] },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "content", "source", "dateKey", "createdAt", "updatedAt"]
+    },
+    "WellnessLog": {
+      "title": "WellnessLog",
+      "description": "Daily water intake, sleep duration, and mood score keyed by YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "waterGlasses": { "type": "number" },
+        "waterTarget": { "type": "number" },
+        "sleepHours": { "type": "number" },
+        "mood": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "dateKey", "waterGlasses", "waterTarget", "sleepHours", "mood", "createdAt", "updatedAt"]
+    },
+    "PlannedEvent": {
+      "title": "PlannedEvent",
+      "description": "User-confirmed scheduled study block or calendar event stored under users/{uid}/events/{eventId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "lifeArea": { "type": "string", "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "recurrence": { "type": "string", "enum": ["none", "daily", "weekly", "monthly", "yearly"] },
+        "reminderMinutes": { "type": "number" },
+        "eventType": { "type": "string", "enum": ["event", "deadline", "reminder", "task"] },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "title", "dateKey", "startTime", "endTime", "lifeArea", "notes", "createdAt", "updatedAt"]
+    },
+    "AiConversationMessage": {
+      "title": "AiConversationMessage",
+      "description": "Persisted AI Companion chat message and optional user-confirmable structured proposals under users/{uid}/aiConversations/{messageId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coachMode": {
+          "type": "string",
+          "enum": ["planner", "study", "finance", "wellness", "habit", "growth"]
+        },
+        "companionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "universeId": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "disclaimer": { "type": "string", "maxLength": 400 },
+        "proposedActions": { "type": "array", "description": "Up to 8 structured proposed tasks, events, or goals awaiting confirmation" },
+        "proposalStatus": { "type": "string", "enum": ["none", "pending", "applied", "dismissed"] },
+        "followUpPrompts": { "type": "array", "description": "Up to 3 short follow-up prompt suggestions" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "coachMode", "companionId", "universeId", "role", "content", "disclaimer", "proposedActions", "proposalStatus", "followUpPrompts", "createdAt", "updatedAt"]
+    },
+    "DailyLog": {
+      "title": "DailyLog",
+      "description": "MY DAY daily journal, brain dump, mood/energy/focus/stress sliders, workout minutes, side quests, and Minimum Mode state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "brainDump": { "type": "string", "maxLength": 4000 },
+        "personalNotes": { "type": "string", "maxLength": 4000 },
+        "mood": { "type": "number" },
+        "energy": { "type": "number" },
+        "focus": { "type": "number" },
+        "stress": { "type": "number" },
+        "waterGlasses": { "type": "number" },
+        "workoutMinutes": { "type": "number" },
+        "activitySummary": { "type": "string", "maxLength": 240 },
+        "minimumMode": { "type": "boolean" },
+        "sideQuests": { "type": "array", "description": "Up to 12 daily side quest items" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "dateKey", "brainDump", "personalNotes", "mood", "energy", "focus", "stress", "waterGlasses", "workoutMinutes", "activitySummary", "minimumMode", "sideQuests", "createdAt", "updatedAt"]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "Education workspace record for Pomodoro study sessions, assignments, revision plans, and subject notes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "subjectName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "kind": { "type": "string", "enum": ["pomodoro", "assignment", "revision", "note"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "durationMinutes": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "completed": { "type": "boolean" },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "subjectId", "subjectName", "kind", "title", "notes", "durationMinutes", "dueDate", "dateKey", "completed", "priority", "createdAt", "updatedAt"]
+    },
+    "HealthLog": {
+      "title": "HealthLog",
+      "description": "Extended daily health & wellness log including sleep, water, workouts, steps, mood/energy/stress, personal goals, health reminders, and strictly private optional cycle fields isolated from AI.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "sleepHours": { "type": "number" },
+        "waterGlasses": { "type": "number" },
+        "waterTarget": { "type": "number" },
+        "workoutMinutes": { "type": "number" },
+        "workoutType": { "type": "string", "maxLength": 80 },
+        "steps": { "type": "number" },
+        "activityMinutes": { "type": "number" },
+        "mood": { "type": "number" },
+        "energy": { "type": "number" },
+        "stress": { "type": "number" },
+        "wellnessGoal": { "type": "string", "maxLength": 140 },
+        "healthReminder": { "type": "string", "maxLength": 140 },
+        "cycleTrackingEnabled": { "type": "boolean" },
+        "cyclePhase": { "type": "string", "enum": ["", "menstrual", "follicular", "ovulation", "luteal"] },
+        "cycleDay": { "type": "number" },
+        "cycleNotes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "dateKey", "sleepHours", "waterGlasses", "waterTarget", "workoutMinutes", "workoutType", "steps", "activityMinutes", "mood", "energy", "stress", "wellnessGoal", "healthReminder", "cycleTrackingEnabled", "cyclePhase", "cycleDay", "cycleNotes", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "MY PROJECTS Kanban project item with tasks, deadlines, priorities, notes, progress, and milestones.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["personal", "academic", "application", "hackathon", "professional"] },
+        "status": { "type": "string", "enum": ["todo", "doing", "done"] },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "deadline": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 3000 },
+        "progress": { "type": "number" },
+        "tasks": { "type": "array", "description": "Up to 25 project task items" },
+        "milestones": { "type": "array", "description": "Up to 15 project milestone items" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "title", "category", "status", "priority", "deadline", "notes", "progress", "tasks", "milestones", "createdAt", "updatedAt"]
+    },
+    "Memory": {
+      "title": "Memory",
+      "description": "MY MEMORIES photo, milestone, or achievement entry used for monthly/annual recaps, year-in-pixels, and MY ERA WRAPPED.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "monthKey": { "type": "string", "maxLength": 8 },
+        "year": { "type": "number" },
+        "category": { "type": "string", "enum": ["memory", "milestone", "achievement"] },
+        "mood": { "type": "number" },
+        "caption": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 120000 },
+        "tags": { "type": "array", "description": "Up to 8 short memory tags" },
+        "highlight": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "title", "dateKey", "monthKey", "year", "category", "mood", "caption", "imageUrl", "tags", "highlight", "createdAt", "updatedAt"]
+    },
+    "FinancialBudget": {
+      "title": "FinancialBudget",
+      "description": "MY MONEY monthly spending limits, category budgets with 50/80/100 alert thresholds, and savings goals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["monthly-limit", "category-limit", "savings-goal"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 48 },
+        "monthKey": { "type": "string", "maxLength": 8 },
+        "limitAmount": { "type": "number" },
+        "savedAmount": { "type": "number" },
+        "targetDate": { "type": "string", "maxLength": 20 },
+        "alertThresholds": { "type": "array", "description": "Up to 5 percentage thresholds (e.g. 50, 80, 100)" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "kind", "name", "category", "monthKey", "limitAmount", "savedAmount", "targetDate", "alertThresholds", "createdAt", "updatedAt"]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "MY MONEY income, expense, recurring payment, subscription, or AA-synced normalized financial transaction.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "dateKey": { "type": "string", "maxLength": 12 },
+        "timeKey": { "type": "string", "maxLength": 8 },
+        "monthKey": { "type": "string", "maxLength": 8 },
+        "paymentMethod": { "type": "string", "enum": ["upi", "card", "bank-transfer", "cash", "auto-debit", "other"] },
+        "source": { "type": "string", "enum": ["manual", "aa-sync"] },
+        "isRecurring": { "type": "boolean" },
+        "isSubscription": { "type": "boolean" },
+        "recurrence": { "type": "string", "enum": ["none", "weekly", "monthly", "quarterly", "yearly"] },
+        "nextDueDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "externalRef": { "type": "string", "maxLength": 128 },
+        "connectionId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "type", "title", "amount", "category", "dateKey", "monthKey", "paymentMethod", "source", "isRecurring", "isSubscription", "recurrence", "nextDueDate", "notes", "externalRef", "connectionId", "createdAt", "updatedAt"]
+    },
+    "BankConnection": {
+      "title": "BankConnection",
+      "description": "India Account Aggregator (RBI-regulated) consent metadata and sync history. Never stores bank passwords, UPI PINs, or OTPs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerId": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "providerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "aaHandle": { "type": "string", "maxLength": 100 },
+        "institutionName": { "type": "string", "maxLength": 100 },
+        "maskedAccountNumber": { "type": "string", "maxLength": 32 },
+        "consentId": { "type": "string", "maxLength": 128 },
+        "consentStatus": { "type": "string", "enum": ["pending", "active", "paused", "revoked", "expired", "not-configured"] },
+        "dataFrom": { "type": "string", "maxLength": 20 },
+        "dataTo": { "type": "string", "maxLength": 20 },
+        "lastSyncedAtIso": { "type": "string", "maxLength": 40 },
+        "syncHistory": { "type": "array", "description": "Up to 20 bounded sync audit log entries" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "providerId", "providerName", "aaHandle", "institutionName", "maskedAccountNumber", "consentId", "consentStatus", "dataFrom", "dataTo", "lastSyncedAtIso", "syncHistory", "createdAt", "updatedAt"]
+    },
+    "DiaryVaultConfig": {
+      "title": "DiaryVaultConfig",
+      "description": "Zero-knowledge Web Crypto PBKDF2-SHA256 + AES-GCM key-wrapping header for My Secret Diary. Never stores plaintext passphrases, PINs, or recovery keys.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "number" },
+        "kdf": { "type": "string", "enum": ["PBKDF2-SHA256"] },
+        "iterations": { "type": "number" },
+        "passphraseSalt": { "type": "string", "minLength": 12, "maxLength": 64 },
+        "passphraseIv": { "type": "string", "minLength": 12, "maxLength": 32 },
+        "wrappedKeyByPassphrase": { "type": "string", "minLength": 24, "maxLength": 256 },
+        "recoverySalt": { "type": "string", "minLength": 12, "maxLength": 64 },
+        "recoveryIv": { "type": "string", "minLength": 12, "maxLength": 32 },
+        "wrappedKeyByRecovery": { "type": "string", "minLength": 24, "maxLength": 256 },
+        "verifierIv": { "type": "string", "minLength": 12, "maxLength": 32 },
+        "verifierCiphertext": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "autoLockMinutes": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "uid", "version", "kdf", "iterations",
+        "passphraseSalt", "passphraseIv", "wrappedKeyByPassphrase",
+        "recoverySalt", "recoveryIv", "wrappedKeyByRecovery",
+        "verifierIv", "verifierCiphertext", "autoLockMinutes",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "EncryptedDiaryEntry": {
+      "title": "EncryptedDiaryEntry",
+      "description": "AES-GCM client-side encrypted Secret Diary entry. Title, body, mood, memoryDate, letter unlockDate, tags, and attachment metadata exist solely inside ciphertext.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "number" },
+        "iv": { "type": "string", "minLength": 12, "maxLength": 32 },
+        "ciphertext": { "type": "string", "minLength": 16, "maxLength": 400000 },
+        "storagePaths": { "type": "array", "description": "Up to 8 opaque Firebase Storage blob paths under users/{uid}/diary/ for clean permanent deletion" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "version", "iv", "ciphertext", "storagePaths", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Theme-matched notification history entry for reminders, deadlines, habits, study/attendance, medications, budget alerts, milestones, and reviews.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "task_reminder", "upcoming_deadline", "habit_reminder", "study_attendance",
+            "medication_reminder", "budget_alert", "savings_milestone", "goal_achievement",
+            "weekly_summary", "monthly_review"
+          ]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "universeId": { "type": "string", "maxLength": 40 },
+        "read": { "type": "boolean" },
+        "channel": { "type": "string", "enum": ["in-app", "push", "both"] },
+        "actionView": { "type": "string", "maxLength": 32 },
+        "dedupeKey": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "type", "title", "body", "universeId", "read", "channel", "actionView", "dedupeKey", "createdAt", "updatedAt"]
+    },
+    "UserDevice": {
+      "title": "UserDevice",
+      "description": "Registered browser/device record and Firebase Cloud Messaging (FCM) push token metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "token": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "tokenType": { "type": "string", "enum": ["fcm", "web-local"] },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "platform": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "browser": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "pushEnabled": { "type": "boolean" },
+        "lastSeenIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "token", "tokenType", "deviceLabel", "platform", "browser", "pushEnabled", "lastSeenIso", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Private user profile, universe preferences, XP, notification preferences, privacy toggles, and dashboard config." },
+    "/users/{uid}/goals/{goalId}": { "schema": { "$ref": "#/entities/UserGoal" }, "description": "User's personal goals and vision board dreams." },
+    "/users/{uid}/habits/{habitId}": { "schema": { "$ref": "#/entities/UserHabit" }, "description": "User's recurring habits." },
+    "/users/{uid}/habitLogs/{logId}": { "schema": { "$ref": "#/entities/HabitLog" }, "description": "Daily habit completion logs." },
+    "/users/{uid}/tasks/{taskId}": { "schema": { "$ref": "#/entities/UserTask" }, "description": "User's priority tasks / daily quests." },
+    "/users/{uid}/subjects/{subjectId}": { "schema": { "$ref": "#/entities/Subject" }, "description": "Academic subjects and attendance totals." },
+    "/users/{uid}/timetable/{slotId}": { "schema": { "$ref": "#/entities/TimetableSlot" }, "description": "Weekly timetable class slots." },
+    "/users/{uid}/attendanceLogs/{logId}": { "schema": { "$ref": "#/entities/AttendanceLog" }, "description": "Daily class attendance logs." },
+    "/users/{uid}/medications/{medId}": { "schema": { "$ref": "#/entities/Medication" }, "description": "Daily medications and supplement schedules." },
+    "/users/{uid}/medicationLogs/{logId}": { "schema": { "$ref": "#/entities/MedicationLog" }, "description": "Daily taken/skipped medication logs." },
+    "/users/{uid}/expenses/{expenseId}": { "schema": { "$ref": "#/entities/Expense" }, "description": "Personal expense entries." },
+    "/users/{uid}/notes/{noteId}": { "schema": { "$ref": "#/entities/QuickNote" }, "description": "Quick notes and voice brain dumps." },
+    "/users/{uid}/wellnessLogs/{logId}": { "schema": { "$ref": "#/entities/WellnessLog" }, "description": "Daily water, sleep, and mood logs." },
+    "/users/{uid}/events/{eventId}": { "schema": { "$ref": "#/entities/PlannedEvent" }, "description": "User-confirmed scheduled events, reminders, deadlines, and recurring calendar items." },
+    "/users/{uid}/aiConversations/{messageId}": { "schema": { "$ref": "#/entities/AiConversationMessage" }, "description": "Persisted AI Companion conversation history and confirmable proposals." },
+    "/users/{uid}/dailyLogs/{logId}": { "schema": { "$ref": "#/entities/DailyLog" }, "description": "MY DAY daily logs, sliders, side quests, and Minimum Mode." },
+    "/users/{uid}/studySessions/{sessionId}": { "schema": { "$ref": "#/entities/StudySession" }, "description": "MY EDUCATION Pomodoro sessions, assignments, notes, and revision plans." },
+    "/users/{uid}/healthLogs/{logId}": { "schema": { "$ref": "#/entities/HealthLog" }, "description": "MY WELLNESS extended daily health logs with strictly private cycle tracker." },
+    "/users/{uid}/projects/{projectId}": { "schema": { "$ref": "#/entities/Project" }, "description": "MY PROJECTS Kanban items, tasks, and milestones." },
+    "/users/{uid}/memories/{memoryId}": { "schema": { "$ref": "#/entities/Memory" }, "description": "MY MEMORIES photo gallery, achievements, year-in-pixels, and MY ERA WRAPPED records." },
+    "/users/{uid}/budgets/{budgetId}": { "schema": { "$ref": "#/entities/FinancialBudget" }, "description": "MY MONEY monthly limits, category budgets with 50/80/100 alert thresholds, and savings goals." },
+    "/users/{uid}/transactions/{transactionId}": { "schema": { "$ref": "#/entities/FinancialTransaction" }, "description": "MY MONEY full income, expense, recurring, subscription, and normalized AA transaction history." },
+    "/users/{uid}/bankConnections/{connectionId}": { "schema": { "$ref": "#/entities/BankConnection" }, "description": "India Account Aggregator consent metadata and sync logs (never stores passwords, UPI PINs, or OTPs)." },
+    "/users/{uid}/diaryVault/{configId}": { "schema": { "$ref": "#/entities/DiaryVaultConfig" }, "description": "PBKDF2-SHA256 + AES-GCM wrapped key header for My Secret Diary." },
+    "/users/{uid}/diaryEntries/{entryId}": { "schema": { "$ref": "#/entities/EncryptedDiaryEntry" }, "description": "AES-GCM client-side encrypted Secret Diary entries and Future-Self letters." },
+    "/users/{uid}/notifications/{notificationId}": { "schema": { "$ref": "#/entities/UserNotification" }, "description": "Theme-matched notification history with read/unread states." },
+    "/users/{uid}/devices/{deviceId}": { "schema": { "$ref": "#/entities/UserDevice" }, "description": "Registered browser/device FCM push notification tokens and metadata." }
+  }
+}
