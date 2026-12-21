@@ -14,24 +14,20 @@ import {
   memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
-  persistentSingleTabManager,
   type Firestore,
 } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
-const env = import.meta.env;
-
 export const firebaseConfig = {
-  apiKey: (env.VITE_FIREBASE_API_KEY || '').trim(),
-  authDomain: (env.VITE_FIREBASE_AUTH_DOMAIN || '').trim(),
-  projectId: (env.VITE_FIREBASE_PROJECT_ID || '').trim(),
-  storageBucket: (env.VITE_FIREBASE_STORAGE_BUCKET || '').trim(),
-  messagingSenderId: (env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim(),
-  appId: (env.VITE_FIREBASE_APP_ID || '').trim(),
+  apiKey: (import.meta.env.VITE_FIREBASE_API_KEY || '').trim(),
+  authDomain: (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim(),
+  projectId: (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim(),
+  storageBucket: (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim(),
+  messagingSenderId: (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim(),
+  appId: (import.meta.env.VITE_FIREBASE_APP_ID || '').trim(),
 };
 
-export const firebaseDatabaseId = (env.VITE_FIREBASE_DATABASE_ID || '').trim() || undefined;
-export const firebaseVapidKey = (env.VITE_FIREBASE_VAPID_KEY || '').trim();
+export const firebaseVapidKey = (import.meta.env.VITE_FIREBASE_VAPID_KEY || '').trim();
 
 export const REQUIRED_FIREBASE_ENV_KEYS = [
   'VITE_FIREBASE_API_KEY',
@@ -43,14 +39,14 @@ export const REQUIRED_FIREBASE_ENV_KEYS = [
 ] as const;
 
 export const missingFirebaseEnvKeys = REQUIRED_FIREBASE_ENV_KEYS.filter(
-  (key) => !String(env[key] || '').trim()
+  (key) => !String(import.meta.env[key] || '').trim()
 );
 
 export const isFirebaseConfigured = missingFirebaseEnvKeys.length === 0;
 
 if (!isFirebaseConfigured) {
   console.warn(
-    `[MY ERA] Missing Firebase environment variables: ${missingFirebaseEnvKeys.join(', ')}. Add them in Environment Variables / Secrets (or .env) for your Firebase project.`
+    `[MY ERA] Missing Firebase environment variables: ${missingFirebaseEnvKeys.join(', ')}. Add them in Environment Variables / Secrets (or .env) for your Firebase project (my-era-66103).`
   );
 }
 
@@ -66,51 +62,30 @@ const initConfig = isFirebaseConfigured
       appId: '1:000000000000:web:0000000000000000000000',
     };
 
-function isEmbeddedIframe(): boolean {
-  try {
-    return typeof window !== 'undefined' && window.self !== window.top;
-  } catch {
-    return true;
-  }
-}
-
 function createFirestoreInstance(firebaseApp: FirebaseApp): Firestore {
-  // experimentalAutoDetectLongPolling prevents "client is offline" stalls behind proxies,
-  // firewalls, and embedded preview iframes where WebChannel streaming is blocked.
-  const embedded = isEmbeddedIframe();
-
-  // In cross-origin iframes (e.g. preview frames), persistentMultipleTabManager can deadlock
-  // lease negotiation under partitioned storage; use single-tab ownership there, and multi-tab
-  // persistence on top-level windows (Vercel / standalone PWA).
   try {
-    const localCache = persistentLocalCache({
-      tabManager: embedded
-        ? persistentSingleTabManager({ forceOwnership: true })
-        : persistentMultipleTabManager(),
-    });
-    return firebaseDatabaseId
-      ? initializeFirestore(
-          firebaseApp,
-          { localCache, experimentalAutoDetectLongPolling: true },
-          firebaseDatabaseId
-        )
-      : initializeFirestore(firebaseApp, {
-          localCache,
-          experimentalAutoDetectLongPolling: true,
-        });
+    return initializeFirestore(
+      firebaseApp,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+        experimentalAutoDetectLongPolling: true,
+      },
+      'default'
+    );
   } catch {
     try {
-      const fallbackSettings = {
-        localCache: memoryLocalCache(),
-        experimentalAutoDetectLongPolling: true,
-      };
-      return firebaseDatabaseId
-        ? initializeFirestore(firebaseApp, fallbackSettings, firebaseDatabaseId)
-        : initializeFirestore(firebaseApp, fallbackSettings);
+      return initializeFirestore(
+        firebaseApp,
+        {
+          localCache: memoryLocalCache(),
+          experimentalAutoDetectLongPolling: true,
+        },
+        'default'
+      );
     } catch {
-      return firebaseDatabaseId
-        ? getFirestore(firebaseApp, firebaseDatabaseId)
-        : getFirestore(firebaseApp);
+      return getFirestore(firebaseApp, 'default');
     }
   }
 }

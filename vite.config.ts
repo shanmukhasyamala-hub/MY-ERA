@@ -1,12 +1,34 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+function readLocalFirebaseEnvOverrides(): Record<string, string> {
+  const overrides: Record<string, string> = {};
+  for (const filename of ['.env', '.env.local']) {
+    const filePath = path.resolve(__dirname, filename);
+    if (!fs.existsSync(filePath)) continue;
+    try {
+      const parsed = dotenv.parse(fs.readFileSync(filePath));
+      for (const [key, value] of Object.entries(parsed)) {
+        if (key.startsWith('VITE_FIREBASE_') && value.trim()) {
+          overrides[`import.meta.env.${key}`] = JSON.stringify(value.trim());
+        }
+      }
+    } catch {
+      // Ignore malformed local env files
+    }
+  }
+  return overrides;
+}
+
 export default defineConfig(() => {
+  const localFirebaseDefines = readLocalFirebaseEnvOverrides();
   return {
+    define: localFirebaseDefines,
     plugins: [
       react(),
       tailwindcss(),

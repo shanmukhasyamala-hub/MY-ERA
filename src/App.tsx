@@ -189,7 +189,7 @@ const EraAppContent: React.FC = () => {
             <p className="font-semibold" style={{ color: 'var(--era-text-primary)' }}>
               Quick Firebase Console check:
             </p>
-            <p>1. Open Firebase Console → Build → Firestore Database and make sure a <code>(default)</code> database is created.</p>
+            <p>1. Open Firebase Console → Build → Firestore Database and make sure your <code>default</code> database is created.</p>
             <p>2. Publish your <code>firestore.rules</code> under the Rules tab.</p>
             <p>3. Click Retry Connection below.</p>
           </div>
