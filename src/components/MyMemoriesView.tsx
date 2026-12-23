@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -10,12 +10,16 @@ import {
 } from 'recharts';
 import {
   Award,
+  BookOpen,
   Calendar,
   Camera,
+  Droplets,
   Flame,
   Grid,
   ImagePlus,
   Loader2,
+  Maximize2,
+  Moon,
   Plus,
   Search,
   Sparkles,
@@ -48,8 +52,22 @@ const MOOD_COLORS: Record<number, { bg: string; label: string }> = {
   5: { bg: '#8B5CF6', label: 'Radiant (5)' },
 };
 
+const POLAROID_TILTS = ['-1.4deg', '1.1deg', '-0.8deg', '1.4deg', '-1.1deg', '0.9deg'];
+
 function daysInMonth(year: number, month1: number): number {
   return new Date(Date.UTC(year, month1, 0)).getUTCDate();
+}
+
+function formatReadableDate(dateKey: string): string {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return dateKey;
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  return dt.toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
 }
 
 export const MyMemoriesView: React.FC<MyMemoriesViewProps> = ({ cardClass, buttonClass }) => {
@@ -68,6 +86,47 @@ export const MyMemoriesView: React.FC<MyMemoriesViewProps> = ({ cardClass, butto
   const [composerOpen, setComposerOpen] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [selectedPixelKey, setSelectedPixelKey] = useState<string | null>(null);
+  const [lightboxItem, setLightboxItem] = useState<{
+    imageUrl: string;
+    title: string;
+    caption?: string;
+    dateKey?: string;
+    category?: string;
+  } | null>(null);
+
+  // Close Lightbox or Full Day Memory Modal on Escape
+  useEffect(() => {
+    if (!lightboxItem && !selectedPixelKey) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (lightboxItem) {
+        setLightboxItem(null);
+      } else if (selectedPixelKey) {
+        setSelectedPixelKey(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxItem, selectedPixelKey]);
+
+  const memoriesCountByDate = useMemo(() => {
+    const map = new Map<string, number>();
+    memories.forEach((m) => {
+      map.set(m.dateKey, (map.get(m.dateKey) || 0) + 1);
+    });
+    return map;
+  }, [memories]);
+
+  const selectedDayDetails = useMemo(() => {
+    if (!selectedPixelKey) return null;
+    const dayMemories = memories
+      .filter((m) => m.dateKey === selectedPixelKey)
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+    const dayDailyLog = dailyLogs.find((d) => d.dateKey === selectedPixelKey) || null;
+    const dayHealthLog = healthLogs.find((h) => h.dateKey === selectedPixelKey) || null;
+    const dayWellnessLog = wellnessLogs.find((w) => w.dateKey === selectedPixelKey) || null;
+    return { dayMemories, dayDailyLog, dayHealthLog, dayWellnessLog };
+  }, [selectedPixelKey, memories, dailyLogs, healthLogs, wellnessLogs]);
 
   // Create Memory state
   const [title, setTitle] = useState('');
@@ -585,101 +644,215 @@ export const MyMemoriesView: React.FC<MyMemoriesViewProps> = ({ cardClass, butto
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {filteredMemories.map((mem) => {
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-7 pt-3 px-1">
+              {filteredMemories.map((mem, idx) => {
                 const hasImg = Boolean(mem.imageUrl) && !brokenImages[mem.id];
                 const moodInfo = MOOD_COLORS[mem.mood] || MOOD_COLORS[4];
+                const tilt = POLAROID_TILTS[idx % POLAROID_TILTS.length];
                 return (
                   <article
                     key={mem.id}
-                    className={`overflow-hidden flex flex-col ${cardClass}`}
-                    style={{
-                      backgroundColor: 'var(--era-surface)',
-                      borderRadius: 'var(--era-radius-card)',
-                    }}
+                    className={`group relative flex flex-col p-3 pb-5 transition-all duration-300 ease-out hover:z-10 [transform:rotate(var(--polaroid-tilt))] hover:[transform:rotate(0deg)_translateY(-6px)] motion-reduce:[transform:none] motion-reduce:hover:[transform:none] ${cardClass}`}
+                    style={
+                      {
+                        '--polaroid-tilt': tilt,
+                        backgroundColor: 'var(--era-surface)',
+                        border: '1px solid var(--era-border-strong)',
+                        borderRadius: 'calc(var(--era-radius-card) * 0.65)',
+                        boxShadow: 'var(--era-card-shadow)',
+                      } as React.CSSProperties
+                    }
                   >
-                    <div
-                      className="relative h-44 w-full flex items-end p-3.5 overflow-hidden"
+                    {/* Translucent Theme-Tinted Washi Tape Strip */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 w-16 h-5 rotate-[-1.8deg] rounded-[2px] z-20"
                       style={{
-                        background:
-                          mem.category === 'achievement'
-                            ? 'linear-gradient(135deg, #F59E0B, #EF4444)'
-                            : mem.category === 'milestone'
-                              ? 'linear-gradient(135deg, #6366F1, #8B5CF6)'
-                              : theme.previewGradient,
+                        backgroundColor: 'color-mix(in srgb, var(--era-accent) 42%, transparent)',
+                        border: '1px solid color-mix(in srgb, var(--era-accent) 45%, var(--era-border))',
+                        backdropFilter: 'blur(2px)',
+                      }}
+                    />
+
+                    {/* Full Uncropped Photo Frame — Zero Dark Overlays Covering the Photo */}
+                    <div
+                      className="relative aspect-[4/3] w-full overflow-hidden"
+                      style={{
+                        backgroundColor: 'var(--era-surface-alt)',
+                        border: '1px solid var(--era-border)',
+                        borderRadius: 'calc(var(--era-radius-input) * 0.6)',
                       }}
                     >
-                      {hasImg && (
-                        <img
-                          src={mem.imageUrl}
-                          alt={mem.title}
-                          referrerPolicy="no-referrer"
-                          onError={() =>
-                            setBrokenImages((prev) => ({ ...prev, [mem.id]: true }))
-                          }
-                          className="absolute inset-0 w-full h-full object-cover"
-                        />
-                      )}
-                      <div
-                        className="absolute inset-0"
-                        style={{
-                          background:
-                            'linear-gradient(to top, rgba(15,23,42,0.8) 0%, rgba(15,23,42,0.08) 70%)',
-                        }}
-                      />
-                      <div className="relative z-10 w-full flex items-end justify-between gap-2 text-white">
-                        <div className="min-w-0">
-                          <span className="text-[10px] font-bold uppercase tracking-wider opacity-90">
-                            {mem.category} · {mem.dateKey}
-                          </span>
-                          <h3 className="text-base font-bold truncate">{mem.title}</h3>
-                        </div>
+                      {hasImg ? (
                         <button
                           type="button"
-                          onClick={() => void editMemory(mem.id, { highlight: !mem.highlight })}
-                          aria-label="Toggle highlight"
-                          className="p-1"
+                          onClick={() => {
+                            playThemeTapSound();
+                            setLightboxItem({
+                              imageUrl: mem.imageUrl,
+                              title: mem.title,
+                              caption: mem.caption,
+                              dateKey: mem.dateKey,
+                              category: mem.category,
+                            });
+                          }}
+                          aria-label={`View full photo for ${mem.title}`}
+                          className="relative block w-full h-full overflow-hidden cursor-zoom-in focus:outline-none"
                         >
-                          <Star
-                            className="w-4 h-4"
-                            fill={mem.highlight ? '#FACC15' : 'none'}
-                            color={mem.highlight ? '#FACC15' : '#FFFFFF'}
+                          <img
+                            src={mem.imageUrl}
+                            alt={mem.title}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setBrokenImages((prev) => ({ ...prev, [mem.id]: true }))
+                            }
+                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                           />
+                          <span
+                            className="absolute top-2 right-2 p-1.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                            style={{
+                              backgroundColor: 'color-mix(in srgb, var(--era-surface) 88%, transparent)',
+                              color: 'var(--era-text-primary)',
+                              border: '1px solid var(--era-border)',
+                            }}
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </span>
                         </button>
-                      </div>
+                      ) : (
+                        <div
+                          className="w-full h-full flex flex-col items-center justify-center gap-2 p-4 text-center"
+                          style={{
+                            background:
+                              mem.category === 'achievement'
+                                ? 'linear-gradient(135deg, color-mix(in srgb, var(--era-warning) 24%, var(--era-surface-alt)), color-mix(in srgb, var(--era-accent) 22%, var(--era-surface-alt)))'
+                                : mem.category === 'milestone'
+                                  ? 'linear-gradient(135deg, color-mix(in srgb, var(--era-secondary) 26%, var(--era-surface-alt)), color-mix(in srgb, var(--era-accent) 18%, var(--era-surface-alt)))'
+                                  : 'linear-gradient(135deg, color-mix(in srgb, var(--era-accent) 18%, var(--era-surface-alt)), color-mix(in srgb, var(--era-secondary) 16%, var(--era-surface-alt)))',
+                          }}
+                        >
+                          <div
+                            className="w-11 h-11 rounded-full flex items-center justify-center"
+                            style={{
+                              backgroundColor: 'var(--era-surface)',
+                              border: '1px solid var(--era-border)',
+                              color: 'var(--era-accent)',
+                            }}
+                          >
+                            {mem.category === 'achievement' ? (
+                              <Trophy className="w-5 h-5" />
+                            ) : mem.category === 'milestone' ? (
+                              <Award className="w-5 h-5" />
+                            ) : (
+                              <Camera className="w-5 h-5" />
+                            )}
+                          </div>
+                          <span
+                            className="text-[10px] font-bold uppercase tracking-[0.18em] era-mono"
+                            style={{ color: 'var(--era-text-muted)' }}
+                          >
+                            {mem.category} snapshot
+                          </span>
+                        </div>
+                      )}
                     </div>
 
-                    <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
-                      <div className="space-y-2">
+                    {/* Thick Polaroid Bottom Chin: Title, Handwritten Caption, Date Stamp & Compact Controls */}
+                    <div className="pt-3.5 px-1.5 flex-1 flex flex-col justify-between gap-3">
+                      <div className="space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3
+                            className="text-sm font-bold era-display leading-snug line-clamp-2"
+                            style={{ color: 'var(--era-text-primary)' }}
+                          >
+                            {mem.title}
+                          </h3>
+                          <span
+                            className="text-[10px] era-mono shrink-0 pt-0.5"
+                            style={{ color: 'var(--era-text-muted)' }}
+                          >
+                            {mem.dateKey}
+                          </span>
+                        </div>
+
                         {mem.caption && (
-                          <p className="text-xs leading-relaxed" style={{ color: 'var(--era-text-secondary)' }}>
+                          <p
+                            className="text-[17px] leading-snug line-clamp-3"
+                            style={{
+                              fontFamily: "'Caveat', var(--era-font-display), cursive",
+                              color: 'var(--era-text-secondary)',
+                            }}
+                          >
                             {mem.caption}
                           </p>
                         )}
+
                         {mem.tags.length > 0 && (
-                          <p className="text-[11px] era-mono" style={{ color: 'var(--era-text-muted)' }}>
-                            {mem.tags.map((t) => `#${t}`).join(' · ')}
+                          <p
+                            className="text-[11px] era-mono truncate pt-0.5"
+                            style={{ color: 'var(--era-text-muted)' }}
+                          >
+                            {mem.tags.map((t) => `#${t}`).join('  ')}
                           </p>
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between pt-2 border-t text-xs" style={{ borderColor: 'var(--era-border)' }}>
-                        <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--era-text-muted)' }}>
+                      <div
+                        className="flex items-center justify-between pt-2.5 border-t text-xs"
+                        style={{ borderColor: 'var(--era-border)' }}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
                           <span
-                            className="w-2.5 h-2.5 rounded-full"
-                            style={{ backgroundColor: moodInfo.bg }}
-                          />
-                          {moodInfo.label}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void removeMemory(mem.id)}
-                          aria-label={`Delete ${mem.title}`}
-                          className="p-1"
-                          style={{ color: 'var(--era-danger)' }}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                            className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5"
+                            style={{
+                              backgroundColor: 'var(--era-surface-alt)',
+                              border: '1px solid var(--era-border)',
+                              borderRadius: 'var(--era-radius-input)',
+                              color: 'var(--era-text-secondary)',
+                            }}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: moodInfo.bg }}
+                            />
+                            <span className="truncate">{moodInfo.label}</span>
+                          </span>
+                          <span
+                            className="text-[10px] uppercase tracking-wider font-semibold hidden sm:inline"
+                            style={{ color: 'var(--era-text-muted)' }}
+                          >
+                            {mem.category}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void editMemory(mem.id, { highlight: !mem.highlight })}
+                            aria-label={mem.highlight ? 'Remove highlight' : 'Mark as highlight'}
+                            title={mem.highlight ? 'Highlighted memory' : 'Mark as highlight'}
+                            className="p-1.5 rounded-md transition-colors hover:opacity-80"
+                            style={{
+                              backgroundColor: mem.highlight ? 'var(--era-accent-soft)' : 'transparent',
+                              color: mem.highlight ? 'var(--era-warning)' : 'var(--era-text-muted)',
+                            }}
+                          >
+                            <Star
+                              className="w-3.5 h-3.5"
+                              fill={mem.highlight ? 'currentColor' : 'none'}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void removeMemory(mem.id)}
+                            aria-label={`Delete ${mem.title}`}
+                            title="Delete memory"
+                            className="p-1.5 rounded-md transition-colors hover:opacity-80"
+                            style={{ color: 'var(--era-danger)' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </article>
@@ -741,22 +914,40 @@ export const MyMemoriesView: React.FC<MyMemoriesViewProps> = ({ cardClass, butto
                       }
                       const dk = `${selectedYear}-${String(mIdx + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
                       const entry = moodByDate.get(dk);
+                      const memCount = memoriesCountByDate.get(dk) || 0;
                       const color = entry ? MOOD_COLORS[entry.mood]?.bg : 'var(--era-surface-alt)';
                       return (
                         <button
                           key={dk}
                           type="button"
-                          onClick={() => setSelectedPixelKey(dk)}
-                          title={entry ? `${dk} · Mood ${entry.mood}/5 (${entry.source})` : `${dk} · Not logged`}
-                          className="h-4 rounded-sm transition-transform hover:scale-125"
+                          onClick={() => {
+                            playThemeTapSound();
+                            setSelectedPixelKey(dk);
+                          }}
+                          title={
+                            entry
+                              ? `${dk} · Mood ${entry.mood}/5${memCount > 0 ? ` · ${memCount} ${memCount === 1 ? 'memory' : 'memories'}` : ''}`
+                              : `${dk} · Click to view or add a memory`
+                          }
+                          className="relative h-4 rounded-sm transition-transform hover:scale-125 focus:outline-none focus:ring-1"
                           style={{
                             backgroundColor: color,
                             border:
                               selectedPixelKey === dk
                                 ? '1.5px solid var(--era-text-primary)'
-                                : '1px solid var(--era-border)',
+                                : memCount > 0
+                                  ? '1.5px solid var(--era-accent)'
+                                  : '1px solid var(--era-border)',
                           }}
-                        />
+                        >
+                          {memCount > 0 && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute top-0.5 right-0.5 w-1 h-1 rounded-full"
+                              style={{ backgroundColor: 'var(--era-surface)' }}
+                            />
+                          )}
+                        </button>
                       );
                     })}
                   </div>
@@ -765,40 +956,10 @@ export const MyMemoriesView: React.FC<MyMemoriesViewProps> = ({ cardClass, butto
             </div>
           </div>
 
-          {selectedPixelKey && (
-            <div
-              className="p-3.5 text-xs flex flex-wrap items-center justify-between gap-2"
-              style={{
-                backgroundColor: 'var(--era-surface-alt)',
-                borderRadius: 'var(--era-radius-input)',
-              }}
-            >
-              <div>
-                <strong className="era-mono">{selectedPixelKey}</strong>
-                {moodByDate.has(selectedPixelKey) ? (
-                  <span className="ml-2" style={{ color: 'var(--era-text-secondary)' }}>
-                    Mood {moodByDate.get(selectedPixelKey)!.mood}/5 · via{' '}
-                    {moodByDate.get(selectedPixelKey)!.source}
-                    {moodByDate.get(selectedPixelKey)!.note
-                      ? ` — "${moodByDate.get(selectedPixelKey)!.note!.slice(0, 120)}"`
-                      : ''}
-                  </span>
-                ) : (
-                  <span className="ml-2" style={{ color: 'var(--era-text-muted)' }}>
-                    No mood entry logged on this day.
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedPixelKey(null)}
-                className="text-[11px]"
-                style={{ color: 'var(--era-text-muted)' }}
-              >
-                Close
-              </button>
-            </div>
-          )}
+          <p className="text-[11px] flex items-center gap-1.5" style={{ color: 'var(--era-text-muted)' }}>
+            <Camera className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--era-accent)' }} />
+            Click any day pixel to open its Full Day Memory Modal with photos, journal snippets, and quick capture.
+          </p>
         </section>
       )}
 
@@ -1074,6 +1235,417 @@ export const MyMemoriesView: React.FC<MyMemoriesViewProps> = ({ cardClass, butto
               )}
             </>
           )}
+        </div>
+      )}
+      {/* ================= FULL DAY MEMORY MODAL (YEAR IN PIXELS) ================= */}
+      {selectedPixelKey && selectedDayDetails && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Memories for ${selectedPixelKey}`}
+          onClick={() => setSelectedPixelKey(null)}
+        >
+          <div
+            className="w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden"
+            style={{
+              backgroundColor: 'var(--era-surface)',
+              color: 'var(--era-text-primary)',
+              border: '1.5px solid var(--era-border-strong)',
+              borderRadius: 'var(--era-radius-card)',
+              boxShadow: 'var(--era-card-shadow)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div
+              className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b"
+              style={{
+                backgroundColor: 'var(--era-surface-alt)',
+                borderColor: 'var(--era-border)',
+              }}
+            >
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider era-mono" style={{ color: 'var(--era-accent)' }}>
+                    {selectedPixelKey}
+                  </span>
+                  {moodByDate.has(selectedPixelKey) && (() => {
+                    const moodScore = moodByDate.get(selectedPixelKey)!.mood;
+                    const moodMeta = MOOD_COLORS[moodScore] || MOOD_COLORS[3];
+                    return (
+                      <span
+                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-bold"
+                        style={{
+                          backgroundColor: 'var(--era-surface)',
+                          border: '1px solid var(--era-border-strong)',
+                          borderRadius: 'var(--era-radius-input)',
+                          color: 'var(--era-text-primary)',
+                        }}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: moodMeta.bg }}
+                        />
+                        {moodMeta.label} · {moodScore}/5
+                      </span>
+                    );
+                  })()}
+                </div>
+                <h3 className="text-lg font-extrabold era-display leading-tight">
+                  {formatReadableDate(selectedPixelKey)}
+                </h3>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playThemeTapSound();
+                    setDateKey(selectedPixelKey);
+                    setSelectedPixelKey(null);
+                    setActiveTab('gallery');
+                    setComposerOpen(true);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold ${buttonClass}`}
+                  style={{
+                    backgroundColor: 'var(--era-accent)',
+                    color: 'var(--era-accent-text)',
+                    borderRadius: 'var(--era-radius-button)',
+                  }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Memory for this date
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPixelKey(null)}
+                  aria-label="Close day memory modal"
+                  className="p-2 rounded-lg transition-opacity hover:opacity-80"
+                  style={{
+                    backgroundColor: 'var(--era-surface)',
+                    border: '1px solid var(--era-border)',
+                    color: 'var(--era-text-secondary)',
+                  }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 overflow-y-auto space-y-6">
+              {/* Saved Memories & Milestones as Polaroids */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-bold era-display flex items-center gap-1.5">
+                    <Camera className="w-4 h-4" style={{ color: 'var(--era-accent)' }} />
+                    Memories &amp; Milestones ({selectedDayDetails.dayMemories.length})
+                  </h4>
+                </div>
+
+                {selectedDayDetails.dayMemories.length === 0 ? (
+                  <div
+                    className="p-6 text-center space-y-2"
+                    style={{
+                      backgroundColor: 'var(--era-surface-alt)',
+                      border: '1px dashed var(--era-border-strong)',
+                      borderRadius: 'var(--era-radius-input)',
+                    }}
+                  >
+                    <p className="text-xs font-semibold">No photos or memories saved for this date yet.</p>
+                    <p className="text-[11px]" style={{ color: 'var(--era-text-muted)' }}>
+                      Capture a photo Polaroid, milestone, or favorite moment for {selectedPixelKey}.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-2">
+                    {selectedDayDetails.dayMemories.map((mem, idx) => {
+                      const hasImg = Boolean(mem.imageUrl) && !brokenImages[mem.id];
+                      const moodInfo = MOOD_COLORS[mem.mood] || MOOD_COLORS[4];
+                      const tilt = POLAROID_TILTS[idx % POLAROID_TILTS.length];
+                      return (
+                        <article
+                          key={mem.id}
+                          className="group relative flex flex-col p-3 pb-4 transition-all duration-300 [transform:rotate(var(--polaroid-tilt))] hover:[transform:rotate(0deg)_translateY(-4px)] motion-reduce:[transform:none]"
+                          style={
+                            {
+                              '--polaroid-tilt': tilt,
+                              backgroundColor: 'var(--era-surface-alt)',
+                              border: '1px solid var(--era-border-strong)',
+                              borderRadius: 'calc(var(--era-radius-card) * 0.6)',
+                              boxShadow: 'var(--era-card-shadow)',
+                            } as React.CSSProperties
+                          }
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 w-14 h-4 rotate-[-1.5deg] rounded-[2px]"
+                            style={{
+                              backgroundColor: 'color-mix(in srgb, var(--era-accent) 42%, transparent)',
+                              border: '1px solid color-mix(in srgb, var(--era-accent) 45%, var(--era-border))',
+                            }}
+                          />
+                          {hasImg ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playThemeTapSound();
+                                setLightboxItem({
+                                  imageUrl: mem.imageUrl,
+                                  title: mem.title,
+                                  caption: mem.caption,
+                                  dateKey: mem.dateKey,
+                                  category: mem.category,
+                                });
+                              }}
+                              className="relative aspect-[4/3] w-full overflow-hidden cursor-zoom-in focus:outline-none"
+                              style={{
+                                borderRadius: 'calc(var(--era-radius-input) * 0.5)',
+                                border: '1px solid var(--era-border)',
+                              }}
+                            >
+                              <img
+                                src={mem.imageUrl}
+                                alt={mem.title}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenImages((prev) => ({ ...prev, [mem.id]: true }))
+                                }
+                                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                              />
+                              <span
+                                className="absolute top-2 right-2 p-1.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                                style={{
+                                  backgroundColor: 'color-mix(in srgb, var(--era-surface) 88%, transparent)',
+                                  color: 'var(--era-text-primary)',
+                                }}
+                              >
+                                <Maximize2 className="w-3.5 h-3.5" />
+                              </span>
+                            </button>
+                          ) : (
+                            <div
+                              className="aspect-[4/3] w-full flex flex-col items-center justify-center gap-1.5"
+                              style={{
+                                background:
+                                  'linear-gradient(135deg, color-mix(in srgb, var(--era-accent) 18%, var(--era-surface)), color-mix(in srgb, var(--era-secondary) 16%, var(--era-surface)))',
+                                borderRadius: 'calc(var(--era-radius-input) * 0.5)',
+                                border: '1px solid var(--era-border)',
+                              }}
+                            >
+                              <Camera className="w-5 h-5" style={{ color: 'var(--era-accent)' }} />
+                              <span className="text-[10px] uppercase tracking-widest era-mono" style={{ color: 'var(--era-text-muted)' }}>
+                                {mem.category}
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="pt-3 px-1 space-y-1.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <h5 className="text-sm font-bold era-display">{mem.title}</h5>
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] shrink-0"
+                                style={{ color: 'var(--era-text-muted)' }}
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full"
+                                  style={{ backgroundColor: moodInfo.bg }}
+                                />
+                                {mem.mood}/5
+                              </span>
+                            </div>
+                            {mem.caption && (
+                              <p
+                                className="text-[16px] leading-snug"
+                                style={{
+                                  fontFamily: "'Caveat', var(--era-font-display), cursive",
+                                  color: 'var(--era-text-secondary)',
+                                }}
+                              >
+                                {mem.caption}
+                              </p>
+                            )}
+                            {mem.tags.length > 0 && (
+                              <p className="text-[11px] era-mono" style={{ color: 'var(--era-text-muted)' }}>
+                                {mem.tags.map((t) => `#${t}`).join('  ')}
+                              </p>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* MY DAY / Wellness / Health Snippets for this date */}
+              {(selectedDayDetails.dayDailyLog ||
+                selectedDayDetails.dayHealthLog ||
+                selectedDayDetails.dayWellnessLog) && (
+                <div className="space-y-3 pt-4 border-t" style={{ borderColor: 'var(--era-border)' }}>
+                  <h4 className="text-sm font-bold era-display flex items-center gap-1.5">
+                    <BookOpen className="w-4 h-4" style={{ color: 'var(--era-accent)' }} />
+                    MY DAY &amp; Wellness Snapshot
+                  </h4>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {selectedDayDetails.dayDailyLog && (
+                      <div
+                        className="p-3.5 space-y-2"
+                        style={{
+                          backgroundColor: 'var(--era-surface-alt)',
+                          border: '1px solid var(--era-border)',
+                          borderRadius: 'var(--era-radius-input)',
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] era-mono" style={{ color: 'var(--era-text-muted)' }}>
+                          <span>Mood {selectedDayDetails.dayDailyLog.mood}/5</span>
+                          <span>·</span>
+                          <span>Energy {selectedDayDetails.dayDailyLog.energy}/5</span>
+                          <span>·</span>
+                          <span>Focus {selectedDayDetails.dayDailyLog.focus}/5</span>
+                        </div>
+                        {selectedDayDetails.dayDailyLog.brainDump && (
+                          <p className="text-xs leading-relaxed" style={{ color: 'var(--era-text-primary)' }}>
+                            <strong className="font-semibold">Journal: </strong>
+                            {selectedDayDetails.dayDailyLog.brainDump}
+                          </p>
+                        )}
+                        {selectedDayDetails.dayDailyLog.personalNotes && (
+                          <p className="text-xs leading-relaxed" style={{ color: 'var(--era-text-secondary)' }}>
+                            <strong className="font-semibold">Notes: </strong>
+                            {selectedDayDetails.dayDailyLog.personalNotes}
+                          </p>
+                        )}
+                        {selectedDayDetails.dayDailyLog.activitySummary && (
+                          <p className="text-xs leading-relaxed" style={{ color: 'var(--era-text-secondary)' }}>
+                            <strong className="font-semibold">Activity: </strong>
+                            {selectedDayDetails.dayDailyLog.activitySummary}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {(selectedDayDetails.dayHealthLog || selectedDayDetails.dayWellnessLog) && (
+                      <div
+                        className="p-3.5 space-y-2 text-xs"
+                        style={{
+                          backgroundColor: 'var(--era-surface-alt)',
+                          border: '1px solid var(--era-border)',
+                          borderRadius: 'var(--era-radius-input)',
+                        }}
+                      >
+                        <p className="font-bold text-[11px] uppercase tracking-wider" style={{ color: 'var(--era-text-muted)' }}>
+                          Health &amp; Hydration
+                        </p>
+                        <div className="flex flex-wrap gap-3">
+                          {(selectedDayDetails.dayHealthLog?.sleepHours ?? selectedDayDetails.dayWellnessLog?.sleepHours ?? 0) > 0 && (
+                            <span className="inline-flex items-center gap-1 era-mono">
+                              <Moon className="w-3.5 h-3.5" style={{ color: 'var(--era-accent)' }} />
+                              {selectedDayDetails.dayHealthLog?.sleepHours ?? selectedDayDetails.dayWellnessLog?.sleepHours}h sleep
+                            </span>
+                          )}
+                          {(selectedDayDetails.dayWellnessLog?.waterGlasses ?? selectedDayDetails.dayHealthLog?.waterGlasses ?? 0) > 0 && (
+                            <span className="inline-flex items-center gap-1 era-mono">
+                              <Droplets className="w-3.5 h-3.5" style={{ color: 'var(--era-accent)' }} />
+                              {selectedDayDetails.dayWellnessLog?.waterGlasses ?? selectedDayDetails.dayHealthLog?.waterGlasses} glasses
+                            </span>
+                          )}
+                          {(selectedDayDetails.dayHealthLog?.workoutMinutes ?? 0) > 0 && (
+                            <span className="inline-flex items-center gap-1 era-mono">
+                              <Flame className="w-3.5 h-3.5" style={{ color: 'var(--era-accent)' }} />
+                              {selectedDayDetails.dayHealthLog?.workoutMinutes}m {selectedDayDetails.dayHealthLog?.workoutType || 'workout'}
+                            </span>
+                          )}
+                        </div>
+                        {selectedDayDetails.dayHealthLog?.wellnessGoal && (
+                          <p style={{ color: 'var(--era-text-secondary)' }}>
+                            Goal: {selectedDayDetails.dayHealthLog.wellnessGoal}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= FULL-SCREEN PHOTO LIGHTBOX ================= */}
+      {lightboxItem && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-8 bg-black/85 backdrop-blur-md"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Photo preview: ${lightboxItem.title}`}
+          onClick={() => setLightboxItem(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxItem(null)}
+            aria-label="Close photo lightbox"
+            className="fixed top-4 right-4 z-[75] p-2.5 rounded-full transition-transform hover:scale-105"
+            style={{
+              backgroundColor: 'var(--era-surface)',
+              color: 'var(--era-text-primary)',
+              border: '1px solid var(--era-border-strong)',
+            }}
+          >
+            <X className="w-5 h-5" />
+          </button>
+
+          <div
+            className="max-w-4xl w-full flex flex-col items-center gap-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="p-3 sm:p-4 pb-5 max-w-full flex flex-col items-center gap-3"
+              style={{
+                backgroundColor: 'var(--era-surface)',
+                border: '1px solid var(--era-border-strong)',
+                borderRadius: 'calc(var(--era-radius-card) * 0.7)',
+                boxShadow: 'var(--era-card-shadow)',
+              }}
+            >
+              <img
+                src={lightboxItem.imageUrl}
+                alt={lightboxItem.title}
+                referrerPolicy="no-referrer"
+                className="max-h-[72vh] max-w-[85vw] object-contain"
+                style={{ borderRadius: 'calc(var(--era-radius-input) * 0.5)' }}
+              />
+              <div className="w-full px-1 flex flex-wrap items-baseline justify-between gap-2">
+                <div className="space-y-0.5 min-w-0">
+                  <h4
+                    className="text-base font-bold era-display"
+                    style={{ color: 'var(--era-text-primary)' }}
+                  >
+                    {lightboxItem.title}
+                  </h4>
+                  {lightboxItem.caption && (
+                    <p
+                      className="text-xl leading-snug"
+                      style={{
+                        fontFamily: "'Caveat', var(--era-font-display), cursive",
+                        color: 'var(--era-text-secondary)',
+                      }}
+                    >
+                      {lightboxItem.caption}
+                    </p>
+                  )}
+                </div>
+                {lightboxItem.dateKey && (
+                  <span className="text-xs era-mono shrink-0" style={{ color: 'var(--era-text-muted)' }}>
+                    {lightboxItem.dateKey}
+                    {lightboxItem.category ? ` · ${lightboxItem.category}` : ''}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

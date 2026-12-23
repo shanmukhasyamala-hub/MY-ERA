@@ -1299,6 +1299,10 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
                   playThemeTapSound();
                   void updateTodayWellness({ waterGlasses: nextCount });
                 }}
+                onChangeTarget={(nextTarget) => {
+                  playThemeTapSound();
+                  void updateTodayWellness({ waterTarget: nextTarget });
+                }}
               />
 
               {/* Mood, Energy & Focus Sliders (all persisted to Firestore) */}

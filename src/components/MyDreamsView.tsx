@@ -421,216 +421,414 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {boardGoals.map((goal, idx) => {
-            const cat = categoryMeta(goal.category);
-            const isExpanded = expandedId === goal.id;
-            const hasValidImage = Boolean(goal.imageUrl) && !brokenImages[goal.id];
-            const milestones = goal.milestones || [];
+        <div
+          className="p-4 sm:p-6"
+          style={{
+            backgroundColor: 'var(--era-surface-alt)',
+            backgroundImage:
+              'radial-gradient(color-mix(in srgb, var(--era-border-strong) 45%, transparent) 1px, transparent 1px)',
+            backgroundSize: '18px 18px',
+            border: '1.5px solid var(--era-border-strong)',
+            borderRadius: 'var(--era-radius-card)',
+          }}
+        >
+          <div className="columns-1 md:columns-2 xl:columns-3 gap-6">
+            {boardGoals.map((goal, idx) => {
+              const cat = categoryMeta(goal.category);
+              const isExpanded = expandedId === goal.id;
+              const hasValidImage = Boolean(goal.imageUrl) && !brokenImages[goal.id];
+              const milestones = goal.milestones || [];
+              const tiltAngles = ['-1.3deg', '1.1deg', '-0.7deg', '1.4deg', '-1deg', '0.8deg'];
+              const tilt = tiltAngles[idx % tiltAngles.length];
+              // Alternate between full-bleed photo poster, Polaroid cutout, and sticky-note affirmation
+              const isStickyNote = !hasValidImage;
+              const isPolaroidStyle = hasValidImage && idx % 2 === 1;
+              const aspectChoices = ['aspect-[4/5]', 'aspect-[4/3]', 'aspect-square', 'aspect-[5/4]'];
+              const photoAspect = aspectChoices[idx % aspectChoices.length];
+              const usesWashiTape = idx % 2 === 1;
 
-            return (
-              <article
-                key={goal.id}
-                draggable={!showArchived}
-                onDragStart={(e) => {
-                  setDraggedId(goal.id);
-                  e.dataTransfer.setData('text/plain', goal.id);
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  if (draggedId && draggedId !== goal.id) setDragOverId(goal.id);
-                }}
-                onDragLeave={() => setDragOverId(null)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragOverId(null);
-                  const src = e.dataTransfer.getData('text/plain') || draggedId;
-                  if (src) void reorderGoals(src, goal.id);
-                  setDraggedId(null);
-                }}
-                onDragEnd={() => {
-                  setDraggedId(null);
-                  setDragOverId(null);
-                }}
-                className={`overflow-hidden flex flex-col transition-all ${cardClass}`}
-                style={{
-                  backgroundColor: 'var(--era-surface)',
-                  border:
-                    dragOverId === goal.id
-                      ? '2px dashed var(--era-accent)'
-                      : '1px solid var(--era-border)',
-                  borderRadius: 'var(--era-radius-card)',
-                }}
-              >
-                {/* Vision Cover Banner (Uploaded photo or clean theme gradient fallback) */}
-                <div
-                  className="relative h-36 w-full overflow-hidden flex items-end p-3.5"
-                  style={{ background: cat.gradient }}
+              return (
+                <article
+                  key={goal.id}
+                  draggable={!showArchived}
+                  onDragStart={(e) => {
+                    setDraggedId(goal.id);
+                    e.dataTransfer.setData('text/plain', goal.id);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (draggedId && draggedId !== goal.id) setDragOverId(goal.id);
+                  }}
+                  onDragLeave={() => setDragOverId(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragOverId(null);
+                    const src = e.dataTransfer.getData('text/plain') || draggedId;
+                    if (src) void reorderGoals(src, goal.id);
+                    setDraggedId(null);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedId(null);
+                    setDragOverId(null);
+                  }}
+                  className={`group relative break-inside-avoid mb-7 transition-all duration-300 ease-out hover:z-20 [transform:rotate(var(--pin-tilt))] hover:[transform:rotate(0deg)_translateY(-5px)] motion-reduce:[transform:none] motion-reduce:hover:[transform:none] ${cardClass}`}
+                  style={
+                    {
+                      '--pin-tilt': tilt,
+                      backgroundColor: isStickyNote
+                        ? idx % 2 === 0
+                          ? 'color-mix(in srgb, var(--era-accent) 13%, var(--era-surface))'
+                          : 'color-mix(in srgb, var(--era-secondary) 14%, var(--era-surface))'
+                        : 'var(--era-surface)',
+                      border:
+                        dragOverId === goal.id
+                          ? '2px dashed var(--era-accent)'
+                          : isStickyNote
+                            ? '1px solid color-mix(in srgb, var(--era-accent) 32%, var(--era-border))'
+                            : '1px solid var(--era-border-strong)',
+                      borderRadius: isStickyNote
+                        ? '4px'
+                        : isPolaroidStyle
+                          ? 'calc(var(--era-radius-card) * 0.55)'
+                          : 'var(--era-radius-card)',
+                      boxShadow: 'var(--era-card-shadow)',
+                    } as React.CSSProperties
+                  }
                 >
-                  {hasValidImage && (
-                    <img
-                      src={goal.imageUrl}
-                      alt={goal.title}
-                      referrerPolicy="no-referrer"
-                      onError={() =>
-                        setBrokenImages((prev) => ({ ...prev, [goal.id]: true }))
-                      }
-                      className="absolute inset-0 w-full h-full object-cover"
+                  {/* Tactile Push-Pin or Translucent Washi Tape Accent */}
+                  {usesWashiTape ? (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 w-16 h-5 rotate-[-2deg] rounded-[2px] z-20"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, var(--era-accent) 44%, transparent)',
+                        border: '1px solid color-mix(in srgb, var(--era-accent) 50%, var(--era-border))',
+                        backdropFilter: 'blur(2px)',
+                      }}
                     />
-                  )}
-                  <div
-                    className="absolute inset-0"
-                    style={{
-                      background:
-                        'linear-gradient(to top, rgba(15,23,42,0.78) 0%, rgba(15,23,42,0.12) 70%)',
-                    }}
-                  />
-                  <div className="relative z-10 w-full flex items-end justify-between gap-2 text-white">
-                    <div className="min-w-0">
-                      <span className="text-[10px] font-bold uppercase tracking-wider opacity-90">
-                        {cat.label}
-                        {goal.status === 'completed' ? ' · Realized' : ''}
-                      </span>
-                      <h3 className="text-base font-bold leading-snug truncate">{goal.title}</h3>
-                    </div>
-                    {!showArchived && (
-                      <GripVertical
-                        className="w-4 h-4 shrink-0 opacity-75 cursor-grab"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </div>
-                </div>
-
-                {/* Card Body */}
-                <div className="p-4 flex-1 flex flex-col justify-between space-y-3.5">
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="inline-flex items-center gap-1 era-mono" style={{ color: 'var(--era-text-muted)' }}>
-                        <Calendar className="w-3.5 h-3.5" />
-                        {goal.targetDate || 'Open timeline'}
-                      </span>
-                      <span className="font-extrabold era-mono" style={{ color: 'var(--era-accent)' }}>
-                        {goal.progress}%
-                      </span>
-                    </div>
-
-                    <div
-                      className="h-2 w-full rounded-full overflow-hidden"
-                      style={{ backgroundColor: 'var(--era-surface-alt)' }}
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full z-20 flex items-center justify-center shadow-md"
+                      style={{
+                        backgroundColor: idx % 3 === 0 ? 'var(--era-accent)' : 'var(--era-secondary)',
+                        border: '2px solid var(--era-surface)',
+                      }}
                     >
-                      <div
-                        className="h-full transition-all duration-300"
-                        style={{
-                          width: `${goal.progress}%`,
-                          backgroundColor:
-                            goal.status === 'completed'
-                              ? 'var(--era-success)'
-                              : 'var(--era-accent)',
-                        }}
+                      <span
+                        className="w-1.5 h-1.5 rounded-full opacity-75"
+                        style={{ backgroundColor: 'var(--era-surface)' }}
                       />
-                    </div>
+                    </span>
+                  )}
 
-                    {goal.notes && (
-                      <p className="text-xs leading-relaxed line-clamp-2" style={{ color: 'var(--era-text-secondary)' }}>
-                        {goal.notes}
-                      </p>
-                    )}
+                  {/* VISUAL BODY: Full-Bleed Cutout vs Polaroid Cutout vs Sticky-Note Affirmation */}
+                  {isStickyNote ? (
+                    <div className="p-5 pt-6 space-y-3">
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-[0.16em]">
+                        <span style={{ color: 'var(--era-accent)' }}>
+                          {cat.label}
+                          {goal.status === 'completed' ? ' · Realized' : ''}
+                        </span>
+                        {!showArchived && (
+                          <GripVertical
+                            className="w-3.5 h-3.5 opacity-45 group-hover:opacity-90 cursor-grab shrink-0 transition-opacity"
+                            style={{ color: 'var(--era-text-muted)' }}
+                            aria-hidden="true"
+                          />
+                        )}
+                      </div>
 
-                    {/* Expandable Milestones & Image Upload */}
-                    {isExpanded && !showArchived && (
-                      <div
-                        className="p-3 space-y-2.5"
+                      <h3
+                        className="text-2xl font-bold leading-snug"
                         style={{
-                          backgroundColor: 'var(--era-surface-alt)',
-                          borderRadius: 'var(--era-radius-input)',
+                          fontFamily: "'Caveat', var(--era-font-display), cursive",
+                          color: 'var(--era-text-primary)',
                         }}
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold">
-                            Milestones ({milestones.filter((m) => m.done).length}/{milestones.length})
-                          </span>
-                          <label className="inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer" style={{ color: 'var(--era-accent)' }}>
-                            <ImagePlus className="w-3 h-3" />
-                            Change Photo
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                e.target.value = '';
-                                if (f) void handleCardImageReplace(goal, f);
-                              }}
-                            />
-                          </label>
-                        </div>
+                        “{goal.title}”
+                      </h3>
 
-                        <form onSubmit={(e) => void handleAddMilestone(goal, e)} className="flex gap-1.5">
-                          <input
-                            type="text"
-                            maxLength={120}
-                            value={milestoneDraft}
-                            onChange={(e) => setMilestoneDraft(e.target.value)}
-                            placeholder="Add milestone step..."
-                            className="flex-1 px-2.5 py-1.5 text-xs outline-none"
+                      {goal.notes && (
+                        <p
+                          className="text-xs leading-relaxed"
+                          style={{ color: 'var(--era-text-secondary)' }}
+                        >
+                          {goal.notes}
+                        </p>
+                      )}
+
+                      <div className="flex items-center justify-between text-[11px] pt-1">
+                        <span
+                          className="inline-flex items-center gap-1 era-mono"
+                          style={{ color: 'var(--era-text-muted)' }}
+                        >
+                          <Calendar className="w-3 h-3" />
+                          {goal.targetDate || 'Open era'}
+                        </span>
+                        <span
+                          className="font-bold era-mono"
+                          style={{
+                            color:
+                              goal.status === 'completed'
+                                ? 'var(--era-success)'
+                                : 'var(--era-accent)',
+                          }}
+                        >
+                          {goal.progress}%
+                        </span>
+                      </div>
+                    </div>
+                  ) : isPolaroidStyle ? (
+                    <div className="p-2.5 pb-3.5 space-y-3">
+                      <div
+                        className={`relative ${photoAspect} w-full overflow-hidden`}
+                        style={{
+                          borderRadius: 'calc(var(--era-radius-input) * 0.5)',
+                          border: '1px solid var(--era-border)',
+                          backgroundColor: 'var(--era-surface-alt)',
+                        }}
+                      >
+                        <img
+                          src={goal.imageUrl}
+                          alt={goal.title}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setBrokenImages((prev) => ({ ...prev, [goal.id]: true }))
+                          }
+                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                        />
+                      </div>
+
+                      <div className="px-1.5 space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3
+                            className="text-xl font-bold leading-tight"
                             style={{
-                              backgroundColor: 'var(--era-surface)',
+                              fontFamily: "'Caveat', var(--era-font-display), cursive",
                               color: 'var(--era-text-primary)',
-                              border: '1px solid var(--era-border)',
-                              borderRadius: '6px',
-                            }}
-                          />
-                          <button
-                            type="submit"
-                            className="px-2.5 py-1.5 text-xs font-semibold"
-                            style={{
-                              backgroundColor: 'var(--era-accent)',
-                              color: 'var(--era-accent-text)',
-                              borderRadius: '6px',
                             }}
                           >
-                            +
-                          </button>
-                        </form>
-
-                        {milestones.map((m) => (
-                          <div key={m.id} className="flex items-center justify-between gap-2 text-xs">
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleMilestone(goal, m.id)}
-                              className="flex items-center gap-2 text-left flex-1 min-w-0"
-                            >
-                              <span
-                                className="w-4 h-4 rounded flex items-center justify-center shrink-0"
-                                style={{
-                                  backgroundColor: m.done ? 'var(--era-success)' : 'var(--era-surface)',
-                                  color: '#FFFFFF',
-                                  border: '1px solid var(--era-border)',
-                                }}
-                              >
-                                {m.done && <Check className="w-3 h-3" />}
-                              </span>
-                              <span className={m.done ? 'line-through opacity-60 truncate' : 'truncate'}>
-                                {m.title}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleRemoveMilestone(goal, m.id)}
-                              aria-label="Remove milestone"
-                              style={{ color: 'var(--era-text-muted)' }}
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </div>
-                        ))}
+                            {goal.title}
+                          </h3>
+                          <span
+                            className="text-[11px] font-bold era-mono shrink-0 pt-1"
+                            style={{ color: 'var(--era-accent)' }}
+                          >
+                            {goal.progress}%
+                          </span>
+                        </div>
+                        {goal.notes && (
+                          <p
+                            className="text-xs leading-snug line-clamp-2"
+                            style={{ color: 'var(--era-text-secondary)' }}
+                          >
+                            {goal.notes}
+                          </p>
+                        )}
+                        <div
+                          className="flex items-center justify-between text-[10px] era-mono pt-0.5"
+                          style={{ color: 'var(--era-text-muted)' }}
+                        >
+                          <span className="uppercase tracking-wider">{cat.label}</span>
+                          <span>{goal.targetDate || 'Open era'}</span>
+                        </div>
                       </div>
-                    )}
+                    </div>
+                  ) : (
+                    /* Full-Bleed Edge-to-Edge Collage Poster */
+                    <div className="overflow-hidden" style={{ borderRadius: 'inherit' }}>
+                      <div className={`relative ${photoAspect} w-full overflow-hidden`}>
+                        <img
+                          src={goal.imageUrl}
+                          alt={goal.title}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setBrokenImages((prev) => ({ ...prev, [goal.id]: true }))
+                          }
+                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                        />
+                        {!showArchived && (
+                          <span
+                            className="absolute top-3 right-3 p-1.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity cursor-grab"
+                            style={{
+                              backgroundColor: 'color-mix(in srgb, var(--era-surface) 88%, transparent)',
+                              color: 'var(--era-text-primary)',
+                              border: '1px solid var(--era-border)',
+                            }}
+                            aria-hidden="true"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        className="px-3.5 py-3 space-y-1 border-t"
+                        style={{
+                          backgroundColor: 'var(--era-surface)',
+                          borderColor: 'var(--era-border)',
+                        }}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <h3
+                            className="text-sm font-bold era-display leading-snug"
+                            style={{ color: 'var(--era-text-primary)' }}
+                          >
+                            {goal.title}
+                          </h3>
+                          <span
+                            className="text-[11px] font-bold era-mono shrink-0"
+                            style={{
+                              color:
+                                goal.status === 'completed'
+                                  ? 'var(--era-success)'
+                                  : 'var(--era-accent)',
+                            }}
+                          >
+                            {goal.progress}%
+                          </span>
+                        </div>
+                        {goal.notes && (
+                          <p
+                            className="text-xs leading-snug line-clamp-2"
+                            style={{ color: 'var(--era-text-secondary)' }}
+                          >
+                            {goal.notes}
+                          </p>
+                        )}
+                        <div
+                          className="flex items-center justify-between text-[10px] era-mono pt-0.5"
+                          style={{ color: 'var(--era-text-muted)' }}
+                        >
+                          <span className="uppercase tracking-wider">{cat.label}</span>
+                          <span>{goal.targetDate || 'Open era'}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Hairline Theme Progress Strip */}
+                  <div
+                    className="h-1.5 w-full overflow-hidden"
+                    style={{ backgroundColor: 'color-mix(in srgb, var(--era-border) 55%, transparent)' }}
+                  >
+                    <div
+                      className="h-full transition-all duration-300"
+                      style={{
+                        width: `${goal.progress}%`,
+                        backgroundColor:
+                          goal.status === 'completed' ? 'var(--era-success)' : 'var(--era-accent)',
+                      }}
+                    />
                   </div>
 
-                  {/* Card Footer Actions */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--era-border)' }}>
+                  {/* Expandable Milestones & Photo Swap Drawer */}
+                  {isExpanded && !showArchived && (
+                    <div
+                      className="p-3.5 space-y-2.5 border-t"
+                      style={{
+                        backgroundColor: 'var(--era-surface-alt)',
+                        borderColor: 'var(--era-border)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold">
+                          Steps ({milestones.filter((m) => m.done).length}/{milestones.length})
+                        </span>
+                        <label
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer"
+                          style={{ color: 'var(--era-accent)' }}
+                        >
+                          <ImagePlus className="w-3 h-3" />
+                          {hasValidImage ? 'Change Photo' : 'Add Photo'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              if (f) void handleCardImageReplace(goal, f);
+                            }}
+                          />
+                        </label>
+                      </div>
+
+                      <form onSubmit={(e) => void handleAddMilestone(goal, e)} className="flex gap-1.5">
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={milestoneDraft}
+                          onChange={(e) => setMilestoneDraft(e.target.value)}
+                          placeholder="Add milestone step..."
+                          className="flex-1 px-2.5 py-1.5 text-xs outline-none"
+                          style={{
+                            backgroundColor: 'var(--era-surface)',
+                            color: 'var(--era-text-primary)',
+                            border: '1px solid var(--era-border)',
+                            borderRadius: '6px',
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          className="px-2.5 py-1.5 text-xs font-semibold"
+                          style={{
+                            backgroundColor: 'var(--era-accent)',
+                            color: 'var(--era-accent-text)',
+                            borderRadius: '6px',
+                          }}
+                        >
+                          +
+                        </button>
+                      </form>
+
+                      {milestones.map((m) => (
+                        <div key={m.id} className="flex items-center justify-between gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleMilestone(goal, m.id)}
+                            className="flex items-center gap-2 text-left flex-1 min-w-0"
+                          >
+                            <span
+                              className="w-4 h-4 rounded flex items-center justify-center shrink-0"
+                              style={{
+                                backgroundColor: m.done ? 'var(--era-success)' : 'var(--era-surface)',
+                                color: 'var(--era-accent-text)',
+                                border: '1px solid var(--era-border)',
+                              }}
+                            >
+                              {m.done && <Check className="w-3 h-3" />}
+                            </span>
+                            <span className={m.done ? 'line-through opacity-60 truncate' : 'truncate'}>
+                              {m.title}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveMilestone(goal, m.id)}
+                            aria-label="Remove milestone"
+                            style={{ color: 'var(--era-text-muted)' }}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Minimal Hover / Focus-Within / Expanded Controls */}
+                  <div
+                    className={`px-3 py-2 flex flex-wrap items-center justify-between gap-2 border-t transition-opacity duration-200 ${
+                      isExpanded
+                        ? 'opacity-100'
+                        : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
+                    }`}
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, var(--era-surface) 94%, var(--era-surface-alt))',
+                      borderColor: 'var(--era-border)',
+                    }}
+                  >
                     {!showArchived ? (
                       <>
                         <div className="flex items-center gap-1.5">
@@ -645,7 +843,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                                 next >= 100 ? 'completed' : 'active'
                               );
                             }}
-                            className="px-2.5 py-1 text-[11px] font-semibold"
+                            className="px-2 py-0.5 text-[11px] font-semibold"
                             style={{
                               backgroundColor: 'var(--era-surface-alt)',
                               border: '1px solid var(--era-border)',
@@ -657,7 +855,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                           <button
                             type="button"
                             onClick={() => setExpandedId(isExpanded ? null : goal.id)}
-                            className="px-2.5 py-1 text-[11px] font-semibold"
+                            className="px-2 py-0.5 text-[11px] font-semibold"
                             style={{ color: 'var(--era-accent)' }}
                           >
                             {isExpanded ? 'Hide Steps' : `Steps (${milestones.length})`}
@@ -721,10 +919,10 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                       </div>
                     )}
                   </div>
-                </div>
-              </article>
-            );
-          })}
+                </article>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

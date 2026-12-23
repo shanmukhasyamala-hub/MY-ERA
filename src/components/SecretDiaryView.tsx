@@ -8,9 +8,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Cloud,
+  Database,
   Edit3,
   Eye,
   Film,
+  HardDrive,
   Heading,
   Image as ImageIcon,
   Italic,
@@ -41,6 +44,12 @@ import {
   evaluatePassphraseStrength,
 } from '../services/diaryCrypto';
 import {
+  DEFAULT_DIARY_STORAGE_SETTINGS,
+  extractExactError,
+  getDiaryStorageSettings,
+  saveDiaryStorageSettings,
+} from '../services/diaryLocalStore';
+import {
   createEncryptedDiaryEntry,
   deleteEncryptedDiaryEntry,
   deleteSingleDiaryMediaBlob,
@@ -56,11 +65,14 @@ import {
 } from '../services/diaryVaultService';
 import { daysUntilDate, getDateKeyInTimezone } from '../utils/lifeMath';
 import type {
+  ByokStorageProvider,
   DecryptedDiaryEntry,
   DecryptedDiaryPayload,
   DiaryAttachmentKind,
   DiaryAttachmentMeta,
   DiaryEntryKind,
+  DiaryStorageMode,
+  DiaryStorageSettings,
   DiaryVaultConfig,
 } from '../types';
 
@@ -249,6 +261,8 @@ export const SecretDiaryView: React.FC = () => {
   const [previewMode, setPreviewMode] = useState(false);
   const [savingEntry, setSavingEntry] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [composerError, setComposerError] = useState('');
+  const [mediaErrorById, setMediaErrorById] = useState<Record<string, string>>({});
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Voice Recorder State
@@ -263,7 +277,7 @@ export const SecretDiaryView: React.FC = () => {
   const [aiReflectionMap, setAiReflectionMap] = useState<Record<string, string>>({});
   const [aiReflectingId, setAiReflectingId] = useState<string | null>(null);
 
-  // Vault Settings Modal State
+  // Vault Settings Modal State + BYOK Storage Settings
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [currentPassInput, setCurrentPassInput] = useState('');
   const [newPassInput, setNewPassInput] = useState('');
@@ -271,6 +285,16 @@ export const SecretDiaryView: React.FC = () => {
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsError, setSettingsError] = useState('');
   const [wipePhrase, setWipePhrase] = useState('');
+  const [storageSettings, setStorageSettings] = useState<DiaryStorageSettings>(() =>
+    user?.uid ? getDiaryStorageSettings(user.uid) : { ...DEFAULT_DIARY_STORAGE_SETTINGS }
+  );
+  const [storageSavedBanner, setStorageSavedBanner] = useState('');
+
+  useEffect(() => {
+    if (user?.uid) {
+      setStorageSettings(getDiaryStorageSettings(user.uid));
+    }
+  }, [user?.uid]);
 
   // Confirm Delete Entry Inline State
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -476,6 +500,7 @@ export const SecretDiaryView: React.FC = () => {
     setDraftAttachments([]);
     setDraftAllowAi(false);
     setPreviewMode(false);
+    setComposerError('');
     setComposerOpen(true);
     playThemeTapSound();
   };
@@ -496,6 +521,7 @@ export const SecretDiaryView: React.FC = () => {
     setDraftAttachments(entry.attachments);
     setDraftAllowAi(entry.allowAiReflection);
     setPreviewMode(false);
+    setComposerError('');
     setComposerOpen(true);
   };
 
@@ -531,6 +557,7 @@ export const SecretDiaryView: React.FC = () => {
       notify('Attachment Limit', 'Maximum 8 encrypted attachments per diary entry.', 'warning');
       return;
     }
+    setComposerError('');
     setUploadingMedia(true);
     try {
       const meta = await uploadEncryptedDiaryMedia(
@@ -540,24 +567,26 @@ export const SecretDiaryView: React.FC = () => {
         kind,
         file.name
       );
+      // Cache playable local ObjectURL in memory immediately
+      const previewUrl = URL.createObjectURL(file);
+      mediaUrlCacheRef.current.set(meta.id, previewUrl);
+      setDecryptedMediaUrls((prev) => ({ ...prev, [meta.id]: previewUrl }));
       setDraftAttachments((prev) => [...prev, meta]);
       notify(
         'Encrypted & Attached',
-        `${file.name} was encrypted with AES-GCM before uploading.`,
+        `${file.name} was encrypted locally with AES-GCM.`,
         'success'
       );
     } catch (err) {
-      notify(
-        'Upload Failed',
-        err instanceof Error ? err.message : 'Could not encrypt and upload attachment.',
-        'danger'
-      );
+      const info = extractExactError(err);
+      setComposerError(`Attachment error ${info.formatted}`);
+      notify('Upload Failed', info.formatted, 'danger');
     } finally {
       setUploadingMedia(false);
     }
   };
 
-  // In-Browser Voice Recording -> AES-GCM Encryption -> Firebase Storage
+  // In-Browser Voice Recording -> Dynamic MIME Detection -> AES-GCM Encryption -> Selected Vault Storage
   const handleToggleVoiceRecording = async () => {
     if (!user || !vaultKeyRef.current) return;
 
@@ -572,28 +601,30 @@ export const SecretDiaryView: React.FC = () => {
     }
 
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      notify(
-        'Voice Recording Unavailable',
-        'Your browser does not support in-browser microphone recording.',
-        'warning'
-      );
+      const msg = 'Your browser does not support in-browser microphone recording.';
+      setComposerError(`[media/unsupported] ${msg}`);
+      notify('Voice Recording Unavailable', msg, 'warning');
       return;
     }
 
+    setComposerError('');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
-        ? 'audio/webm'
-        : MediaRecorder.isTypeSupported('audio/mp4')
-          ? 'audio/mp4'
+      const preferredMimes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+      const detectedMime =
+        typeof MediaRecorder.isTypeSupported === 'function'
+          ? preferredMimes.find((m) => MediaRecorder.isTypeSupported(m)) || ''
           : '';
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      const recorder = detectedMime
+        ? new MediaRecorder(stream, { mimeType: detectedMime })
+        : new MediaRecorder(stream);
+
       audioChunksRef.current = [];
       recordingSecRef.current = 0;
       setRecordingSec(0);
 
       recorder.ondataavailable = (evt) => {
-        if (evt.data.size > 0) audioChunksRef.current.push(evt.data);
+        if (evt.data && evt.data.size > 0) audioChunksRef.current.push(evt.data);
       };
 
       recorder.onstop = async () => {
@@ -604,14 +635,17 @@ export const SecretDiaryView: React.FC = () => {
         stream.getTracks().forEach((t) => t.stop());
         setIsRecordingVoice(false);
 
-        const blob = new Blob(audioChunksRef.current, {
-          type: recorder.mimeType || 'audio/webm',
-        });
+        const resolvedMime = recorder.mimeType || detectedMime || 'audio/webm';
+        const blob = new Blob(audioChunksRef.current, { type: resolvedMime });
         audioChunksRef.current = [];
         const duration = Math.max(1, recordingSecRef.current);
         setRecordingSec(0);
 
-        if (blob.size <= 0 || !vaultKeyRef.current) return;
+        if (blob.size <= 0 || !vaultKeyRef.current) {
+          setComposerError('[media/empty-recording] Recorded audio was empty. Try speaking for at least 1 second.');
+          return;
+        }
+        const ext = resolvedMime.includes('mp4') ? 'm4a' : 'webm';
         setUploadingMedia(true);
         try {
           const meta = await uploadEncryptedDiaryMedia(
@@ -619,21 +653,24 @@ export const SecretDiaryView: React.FC = () => {
             vaultKeyRef.current,
             blob,
             'voice',
-            `voice-note-${todayKey}.webm`,
+            `voice-note-${todayKey}.${ext}`,
             duration
           );
+          // Immediately cache playable ObjectURL in memory for zero-latency playback
+          const playableUrl = URL.createObjectURL(blob);
+          mediaUrlCacheRef.current.set(meta.id, playableUrl);
+          setDecryptedMediaUrls((prev) => ({ ...prev, [meta.id]: playableUrl }));
+
           setDraftAttachments((prev) => [...prev, meta]);
           notify(
             'Voice Note Encrypted',
-            `Encrypted ${formatDuration(duration)} audio note with AES-GCM.`,
+            `Encrypted ${formatDuration(duration)} audio note with AES-GCM (${resolvedMime.split(';')[0]}).`,
             'success'
           );
         } catch (err) {
-          notify(
-            'Voice Encryption Failed',
-            err instanceof Error ? err.message : 'Unable to save encrypted voice note.',
-            'danger'
-          );
+          const info = extractExactError(err);
+          setComposerError(`Voice encryption failed: ${info.formatted}`);
+          notify('Voice Encryption Failed', info.formatted, 'danger');
         } finally {
           setUploadingMedia(false);
         }
@@ -646,7 +683,9 @@ export const SecretDiaryView: React.FC = () => {
         recordingSecRef.current += 1;
         setRecordingSec(recordingSecRef.current);
       }, 1000);
-    } catch {
+    } catch (err) {
+      const info = extractExactError(err);
+      setComposerError(`Microphone error: ${info.formatted}`);
       notify(
         'Microphone Permission Denied',
         'Allow microphone access to record encrypted voice diary entries.',
@@ -699,6 +738,7 @@ export const SecretDiaryView: React.FC = () => {
       allowAiReflection: draftAllowAi,
     };
 
+    setComposerError('');
     setSavingEntry(true);
     try {
       if (editingEntryId) {
@@ -716,23 +756,28 @@ export const SecretDiaryView: React.FC = () => {
           [created, ...prev].sort((a, b) => b.memoryDate.localeCompare(a.memoryDate))
         );
         setSelectedEntryId(created.id);
+        const destLabel =
+          storageSettings.mode === 'indexeddb'
+            ? 'Device Local Storage (IndexedDB)'
+            : storageSettings.mode === 'byok'
+              ? 'Encrypted Cloud + BYOK Storage'
+              : 'Cloud Firestore';
         notify(
           draftKind === 'future-letter' ? 'Time Capsule Sealed' : 'Entry Encrypted & Saved',
           draftKind === 'future-letter'
             ? `Sealed in your vault until ${draftUnlockDate}.`
-            : 'Encrypted locally in your browser before reaching Firestore.',
+            : `Encrypted locally with AES-GCM and stored in ${destLabel}.`,
           'success'
         );
       }
       setComposerOpen(false);
       setEditingEntryId(null);
+      setComposerError('');
       playThemeTapSound();
     } catch (err) {
-      notify(
-        'Save Failed',
-        err instanceof Error ? err.message : 'Unable to encrypt and save entry.',
-        'danger'
-      );
+      const info = extractExactError(err);
+      setComposerError(`Save failed: ${info.formatted}`);
+      notify('Save Failed', info.formatted, 'danger');
     } finally {
       setSavingEntry(false);
     }
@@ -762,34 +807,51 @@ export const SecretDiaryView: React.FC = () => {
       setConfirmDeleteId(null);
       notify('Permanently Deleted', 'Encrypted entry and any attached media blobs were erased.', 'info');
     } catch (err) {
-      notify(
-        'Delete Failed',
-        err instanceof Error ? err.message : 'Could not delete diary entry.',
-        'danger'
-      );
+      const info = extractExactError(err);
+      notify('Delete Failed', info.formatted, 'danger');
     }
   };
 
-  // Decrypt Attachment on Demand into Memory-Only ObjectURL
+  // Decrypt Attachment on Demand into Memory-Only ObjectURL (with graceful error fallback)
   const handleDecryptAttachment = async (att: DiaryAttachmentMeta) => {
     if (!vaultKeyRef.current) return;
     if (mediaUrlCacheRef.current.has(att.id)) return;
 
     setDecryptingMediaId(att.id);
+    setMediaErrorById((prev) => {
+      const next = { ...prev };
+      delete next[att.id];
+      return next;
+    });
     try {
-      const blob = await downloadAndDecryptDiaryMedia(vaultKeyRef.current, att);
+      const blob = await downloadAndDecryptDiaryMedia(vaultKeyRef.current, att, user?.uid);
       const url = URL.createObjectURL(blob);
       mediaUrlCacheRef.current.set(att.id, url);
       setDecryptedMediaUrls((prev) => ({ ...prev, [att.id]: url }));
     } catch (err) {
-      notify(
-        'Media Decryption Failed',
-        err instanceof Error ? err.message : 'Could not decrypt attached media.',
-        'danger'
-      );
+      const info = extractExactError(err);
+      setMediaErrorById((prev) => ({
+        ...prev,
+        [att.id]: info.formatted,
+      }));
+      notify('Media Decryption Failed', info.formatted, 'danger');
     } finally {
       setDecryptingMediaId(null);
     }
+  };
+
+  const handleSaveStorageSettings = () => {
+    if (!user) return;
+    saveDiaryStorageSettings(user.uid, storageSettings);
+    setStorageSavedBanner(
+      storageSettings.mode === 'indexeddb'
+        ? 'Saved: Device Local Storage (IndexedDB) active.'
+        : storageSettings.mode === 'firestore'
+          ? 'Saved: Cloud Firestore (text-only < 900 KB) active.'
+          : `Saved: BYOK Cloud Storage (${storageSettings.byokProvider}) active.`
+    );
+    notify('Storage Settings Updated', 'Your Secret Diary storage preference was saved.', 'success');
+    window.setTimeout(() => setStorageSavedBanner(''), 3500);
   };
 
   // Explicit Per-Entry AI Reflection Opt-In (Strictly OFF by default!)
@@ -1020,7 +1082,29 @@ export const SecretDiaryView: React.FC = () => {
                 <ShieldCheck className="w-3 h-3" /> AES-GCM Unlocked
               </span>
               <span>·</span>
-              <span>{theme.name} Vault</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsError('');
+                  setSettingsOpen(true);
+                }}
+                className="inline-flex items-center gap-1 underline decoration-dotted hover:text-[#faf6ee]"
+                title="Change Secret Diary storage backend"
+              >
+                {storageSettings.mode === 'indexeddb' ? (
+                  <>
+                    <HardDrive className="w-3 h-3" /> Local IndexedDB
+                  </>
+                ) : storageSettings.mode === 'byok' ? (
+                  <>
+                    <Cloud className="w-3 h-3" /> BYOK ({storageSettings.byokProvider})
+                  </>
+                ) : (
+                  <>
+                    <Database className="w-3 h-3" /> Cloud Firestore
+                  </>
+                )}
+              </button>
               <span>·</span>
               <span className="inline-flex items-center gap-1 era-mono tabular-nums text-[#e6c88a]">
                 <Clock className="w-3 h-3" /> Auto-lock {formatDuration(secondsLeft)}
@@ -1540,17 +1624,24 @@ export const SecretDiaryView: React.FC = () => {
                                           />
                                         )
                                       ) : (
-                                        <button
-                                          type="button"
-                                          disabled={decryptingMediaId === att.id}
-                                          onClick={() => handleDecryptAttachment(att)}
-                                          className="w-full py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 bg-white/8 hover:bg-white/12 border border-white/15 text-[#f5dca4]"
-                                        >
-                                          <Unlock className="w-3.5 h-3.5" />
-                                          {decryptingMediaId === att.id
-                                            ? 'Decrypting AES-GCM Blob...'
-                                            : `Decrypt & ${att.kind === 'photo' ? 'View Photo' : att.kind === 'voice' ? 'Play Voice Note' : 'Play Video'}`}
-                                        </button>
+                                        <div className="space-y-2">
+                                          <button
+                                            type="button"
+                                            disabled={decryptingMediaId === att.id}
+                                            onClick={() => handleDecryptAttachment(att)}
+                                            className="w-full py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 bg-white/8 hover:bg-white/12 border border-white/15 text-[#f5dca4]"
+                                          >
+                                            <Unlock className="w-3.5 h-3.5" />
+                                            {decryptingMediaId === att.id
+                                              ? 'Decrypting AES-GCM Blob...'
+                                              : `Decrypt & ${att.kind === 'photo' ? 'View Photo' : att.kind === 'voice' ? 'Play Voice Note' : 'Play Video'}`}
+                                          </button>
+                                          {mediaErrorById[att.id] && (
+                                            <p className="text-[11px] leading-snug text-rose-200 bg-rose-500/15 border border-rose-400/35 rounded-lg px-2.5 py-1.5">
+                                              Playback unavailable: {mediaErrorById[att.id]}
+                                            </p>
+                                          )}
+                                        </div>
                                       )}
                                     </div>
                                   );
@@ -2255,6 +2346,16 @@ export const SecretDiaryView: React.FC = () => {
                   />
                 </div>
 
+                {composerError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl px-3.5 py-2.5 text-xs flex items-start gap-2 bg-rose-500/15 border border-rose-400/45 text-rose-100"
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-300" />
+                    <span className="break-words">{composerError}</span>
+                  </div>
+                )}
+
                 <div className="flex justify-end gap-2 pt-2">
                   <button
                     type="button"
@@ -2322,8 +2423,331 @@ export const SecretDiaryView: React.FC = () => {
                 </button>
               </div>
 
+              {/* Storage Settings (BYOK) — Styled with Active Theme Tokens */}
+              <div
+                className="p-4 space-y-3"
+                style={{
+                  backgroundColor: 'var(--era-surface)',
+                  color: 'var(--era-text-primary)',
+                  border: '1px solid var(--era-border-strong)',
+                  borderRadius: 'var(--era-radius-card)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+                    <HardDrive className="w-3.5 h-3.5" style={{ color: 'var(--era-accent)' }} />
+                    Storage Settings (BYOK)
+                  </h4>
+                  <span className="text-[10px] era-mono" style={{ color: 'var(--era-text-muted)' }}>
+                    AES-GCM encrypted in all modes
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {(
+                    [
+                      {
+                        id: 'indexeddb' as DiaryStorageMode,
+                        title: 'Device Local Storage (IndexedDB)',
+                        badge: 'Default',
+                        desc: 'Fast, private browser storage with zero cloud or 1 MB document limits.',
+                        icon: HardDrive,
+                      },
+                      {
+                        id: 'firestore' as DiaryStorageMode,
+                        title: 'Cloud (Firestore)',
+                        badge: 'Text < 900 KB',
+                        desc: 'Syncs encrypted text entries to Firestore; media stays encrypted locally.',
+                        icon: Database,
+                      },
+                      {
+                        id: 'byok' as DiaryStorageMode,
+                        title: 'BYOK Custom Cloud Storage',
+                        badge: 'Your Bucket',
+                        desc: 'Store encrypted photos & voice notes on Cloudinary, Supabase, or custom URL.',
+                        icon: Cloud,
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = storageSettings.mode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setStorageSettings((prev) => ({ ...prev, mode: opt.id }))
+                        }
+                        className="w-full text-left p-2.5 flex items-start gap-2.5 transition-colors"
+                        style={{
+                          backgroundColor: active
+                            ? 'var(--era-accent-soft)'
+                            : 'var(--era-surface-alt)',
+                          border: active
+                            ? '1.5px solid var(--era-accent)'
+                            : '1px solid var(--era-border)',
+                          borderRadius: 'var(--era-radius-input)',
+                          color: 'var(--era-text-primary)',
+                        }}
+                      >
+                        <Icon
+                          className="w-4 h-4 mt-0.5 shrink-0"
+                          style={{ color: active ? 'var(--era-accent)' : 'var(--era-text-muted)' }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold">{opt.title}</span>
+                            <span
+                              className="text-[10px] font-bold px-1.5 py-0.5 era-mono"
+                              style={{
+                                backgroundColor: 'var(--era-surface)',
+                                border: '1px solid var(--era-border)',
+                                borderRadius: '4px',
+                                color: active ? 'var(--era-accent)' : 'var(--era-text-muted)',
+                              }}
+                            >
+                              {opt.badge}
+                            </span>
+                          </div>
+                          <p
+                            className="text-[11px] mt-0.5 leading-snug"
+                            style={{ color: 'var(--era-text-secondary)' }}
+                          >
+                            {opt.desc}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {storageSettings.mode === 'byok' && (
+                  <div
+                    className="p-3 space-y-2.5"
+                    style={{
+                      backgroundColor: 'var(--era-surface-alt)',
+                      border: '1px solid var(--era-border)',
+                      borderRadius: 'var(--era-radius-input)',
+                    }}
+                  >
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'cloudinary' as ByokStorageProvider, label: 'Cloudinary' },
+                          { id: 'supabase' as ByokStorageProvider, label: 'Supabase' },
+                          { id: 'custom' as ByokStorageProvider, label: 'Custom URL' },
+                        ] as const
+                      ).map((prov) => (
+                        <button
+                          key={prov.id}
+                          type="button"
+                          onClick={() =>
+                            setStorageSettings((prev) => ({
+                              ...prev,
+                              byokProvider: prov.id,
+                            }))
+                          }
+                          className="py-1.5 text-[11px] font-bold"
+                          style={{
+                            backgroundColor:
+                              storageSettings.byokProvider === prov.id
+                                ? 'var(--era-accent)'
+                                : 'var(--era-surface)',
+                            color:
+                              storageSettings.byokProvider === prov.id
+                                ? 'var(--era-accent-text)'
+                                : 'var(--era-text-secondary)',
+                            border: '1px solid var(--era-border)',
+                            borderRadius: 'var(--era-radius-button)',
+                          }}
+                        >
+                          {prov.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {storageSettings.byokProvider === 'cloudinary' && (
+                      <div className="space-y-2">
+                        <input
+                          type="text"
+                          value={storageSettings.cloudinaryCloudName}
+                          onChange={(e) =>
+                            setStorageSettings((prev) => ({
+                              ...prev,
+                              cloudinaryCloudName: e.target.value,
+                            }))
+                          }
+                          placeholder="Cloudinary Cloud Name (e.g. demo-cloud)"
+                          className="w-full px-3 py-1.5 text-xs outline-none"
+                          style={{
+                            backgroundColor: 'var(--era-surface)',
+                            color: 'var(--era-text-primary)',
+                            border: '1px solid var(--era-border-strong)',
+                            borderRadius: 'var(--era-radius-input)',
+                          }}
+                        />
+                        <input
+                          type="text"
+                          value={storageSettings.cloudinaryUploadPreset}
+                          onChange={(e) =>
+                            setStorageSettings((prev) => ({
+                              ...prev,
+                              cloudinaryUploadPreset: e.target.value,
+                            }))
+                          }
+                          placeholder="Unsigned Upload Preset (raw uploads enabled)"
+                          className="w-full px-3 py-1.5 text-xs outline-none"
+                          style={{
+                            backgroundColor: 'var(--era-surface)',
+                            color: 'var(--era-text-primary)',
+                            border: '1px solid var(--era-border-strong)',
+                            borderRadius: 'var(--era-radius-input)',
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    {storageSettings.byokProvider === 'supabase' && (
+                      <div className="space-y-2">
+                        <input
+                          type="url"
+                          value={storageSettings.supabaseUrl}
+                          onChange={(e) =>
+                            setStorageSettings((prev) => ({
+                              ...prev,
+                              supabaseUrl: e.target.value,
+                            }))
+                          }
+                          placeholder="Supabase Project URL (https://xyz.supabase.co)"
+                          className="w-full px-3 py-1.5 text-xs outline-none"
+                          style={{
+                            backgroundColor: 'var(--era-surface)',
+                            color: 'var(--era-text-primary)',
+                            border: '1px solid var(--era-border-strong)',
+                            borderRadius: 'var(--era-radius-input)',
+                          }}
+                        />
+                        <input
+                          type="text"
+                          value={storageSettings.supabaseBucket}
+                          onChange={(e) =>
+                            setStorageSettings((prev) => ({
+                              ...prev,
+                              supabaseBucket: e.target.value,
+                            }))
+                          }
+                          placeholder="Storage Bucket Name (e.g. diary-vault)"
+                          className="w-full px-3 py-1.5 text-xs outline-none"
+                          style={{
+                            backgroundColor: 'var(--era-surface)',
+                            color: 'var(--era-text-primary)',
+                            border: '1px solid var(--era-border-strong)',
+                            borderRadius: 'var(--era-radius-input)',
+                          }}
+                        />
+                        <input
+                          type="password"
+                          value={storageSettings.supabaseAnonKey}
+                          onChange={(e) =>
+                            setStorageSettings((prev) => ({
+                              ...prev,
+                              supabaseAnonKey: e.target.value,
+                            }))
+                          }
+                          placeholder="Supabase Anon Key (saved locally in browser)"
+                          className="w-full px-3 py-1.5 text-xs outline-none"
+                          style={{
+                            backgroundColor: 'var(--era-surface)',
+                            color: 'var(--era-text-primary)',
+                            border: '1px solid var(--era-border-strong)',
+                            borderRadius: 'var(--era-radius-input)',
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    {storageSettings.byokProvider === 'custom' && (
+                      <div className="space-y-2">
+                        <input
+                          type="url"
+                          value={storageSettings.customUploadUrl}
+                          onChange={(e) =>
+                            setStorageSettings((prev) => ({
+                              ...prev,
+                              customUploadUrl: e.target.value,
+                            }))
+                          }
+                          placeholder="Custom Upload Endpoint URL (POST multipart/form-data)"
+                          className="w-full px-3 py-1.5 text-xs outline-none"
+                          style={{
+                            backgroundColor: 'var(--era-surface)',
+                            color: 'var(--era-text-primary)',
+                            border: '1px solid var(--era-border-strong)',
+                            borderRadius: 'var(--era-radius-input)',
+                          }}
+                        />
+                        <input
+                          type="text"
+                          value={storageSettings.customUploadPreset}
+                          onChange={(e) =>
+                            setStorageSettings((prev) => ({
+                              ...prev,
+                              customUploadPreset: e.target.value,
+                            }))
+                          }
+                          placeholder="Optional Upload Preset"
+                          className="w-full px-3 py-1.5 text-xs outline-none"
+                          style={{
+                            backgroundColor: 'var(--era-surface)',
+                            color: 'var(--era-text-primary)',
+                            border: '1px solid var(--era-border-strong)',
+                            borderRadius: 'var(--era-radius-input)',
+                          }}
+                        />
+                        <input
+                          type="password"
+                          value={storageSettings.customAuthHeader}
+                          onChange={(e) =>
+                            setStorageSettings((prev) => ({
+                              ...prev,
+                              customAuthHeader: e.target.value,
+                            }))
+                          }
+                          placeholder="Optional Authorization Header (e.g. Bearer ...)"
+                          className="w-full px-3 py-1.5 text-xs outline-none"
+                          style={{
+                            backgroundColor: 'var(--era-surface)',
+                            color: 'var(--era-text-primary)',
+                            border: '1px solid var(--era-border-strong)',
+                            borderRadius: 'var(--era-radius-input)',
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px]" style={{ color: 'var(--era-success)' }}>
+                    {storageSavedBanner}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSaveStorageSettings}
+                    className="px-3.5 py-1.5 text-xs font-bold shrink-0"
+                    style={{
+                      backgroundColor: 'var(--era-accent)',
+                      color: 'var(--era-accent-text)',
+                      borderRadius: 'var(--era-radius-button)',
+                    }}
+                  >
+                    Save Storage Settings
+                  </button>
+                </div>
+              </div>
+
               {/* Auto-Lock Timeout */}
-              <div className="space-y-2">
+              <div className="space-y-2 border-t border-white/10 pt-4">
                 <p className="text-xs font-semibold text-[#e6decb]">
                   Idle Auto-Lock Timeout (wipes key from browser memory)
                 </p>

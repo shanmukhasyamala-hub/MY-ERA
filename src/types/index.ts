@@ -742,10 +742,31 @@ export interface EncryptedDiaryEntryDoc {
 export type DiaryEntryKind = 'entry' | 'letter' | 'future-letter';
 export type DiaryAttachmentKind = 'photo' | 'voice' | 'video';
 
+export type DiaryStorageMode = 'indexeddb' | 'firestore' | 'byok';
+export type ByokStorageProvider = 'cloudinary' | 'supabase' | 'custom';
+
+export interface DiaryStorageSettings {
+  mode: DiaryStorageMode;
+  byokProvider: ByokStorageProvider;
+  // Cloudinary
+  cloudinaryCloudName: string;
+  cloudinaryUploadPreset: string;
+  // Supabase Storage
+  supabaseUrl: string;
+  supabaseBucket: string;
+  supabaseAnonKey: string;
+  // Custom Upload Endpoint
+  customUploadUrl: string;
+  customAuthHeader: string;
+  customUploadPreset: string;
+}
+
 export interface DiaryAttachmentMeta {
   id: string;
   kind: DiaryAttachmentKind;
   storagePath: string;
+  storageProvider?: 'indexeddb' | 'firebase' | 'byok';
+  remoteUrl?: string;
   mimeType: string;
   fileName: string;
   sizeBytes: number;
@@ -791,6 +812,7 @@ export type NotificationType =
 export interface NotificationPreferences {
   masterEnabled: boolean;
   pushEnabled: boolean;
+  classReminder5Min?: boolean;
   types: Record<NotificationType, boolean>;
 }
 

@@ -642,36 +642,123 @@ export const MyDayView: React.FC<MyDayViewProps> = ({ cardClass, buttonClass, on
           }}
         >
           {/* Water */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-bold">
-              <Droplets className="w-4 h-4" style={{ color: 'var(--era-accent)' }} />
-              Water ({activeLog.waterGlasses}/{todayWellness.waterTarget})
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => void handleAdjustWater(-1)}
-                className="w-7 h-7 text-xs font-bold rounded"
-                style={{
-                  backgroundColor: 'var(--era-surface-alt)',
-                  border: '1px solid var(--era-border)',
-                }}
-              >
-                -
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleAdjustWater(1)}
-                className="w-7 h-7 text-xs font-bold rounded"
-                style={{
-                  backgroundColor: 'var(--era-accent)',
-                  color: 'var(--era-accent-text)',
-                }}
-              >
-                +
-              </button>
-            </div>
-          </div>
+          {(() => {
+            const safeTarget = Math.max(1, Math.min(24, todayWellness.waterTarget || 8));
+            const glasses = activeLog.waterGlasses;
+            const capped = Math.min(glasses, safeTarget);
+            const bonus = Math.max(0, glasses - safeTarget);
+            const goalComplete = glasses >= safeTarget;
+            const pct = Math.min(100, Math.round((glasses / safeTarget) * 100));
+            return (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+                    <Droplets
+                      className="w-4 h-4"
+                      style={{ color: goalComplete ? 'var(--era-success)' : 'var(--era-accent)' }}
+                    />
+                    <span className="era-mono tabular-nums">
+                      Water ({capped}/{safeTarget})
+                    </span>
+                    {goalComplete && (
+                      <span
+                        className="px-1.5 py-0.5 text-[10px] font-bold era-mono"
+                        style={{
+                          backgroundColor: 'color-mix(in srgb, var(--era-success) 18%, var(--era-surface))',
+                          color: 'var(--era-success)',
+                          border: '1px solid color-mix(in srgb, var(--era-success) 45%, transparent)',
+                          borderRadius: '4px',
+                        }}
+                      >
+                        {bonus > 0 ? `+${bonus} bonus` : 'Goal!'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleAdjustWater(-1)}
+                      aria-label="Decrease water glasses"
+                      className="w-7 h-7 text-xs font-bold rounded"
+                      style={{
+                        backgroundColor: 'var(--era-surface-alt)',
+                        border: '1px solid var(--era-border)',
+                      }}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleAdjustWater(1)}
+                      aria-label="Increase water glasses"
+                      className="w-7 h-7 text-xs font-bold rounded"
+                      style={{
+                        backgroundColor: goalComplete ? 'var(--era-success)' : 'var(--era-accent)',
+                        color: 'var(--era-accent-text)',
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  className="h-1.5 w-full rounded-full overflow-hidden"
+                  style={{ backgroundColor: 'var(--era-surface-alt)' }}
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${pct}%`,
+                      backgroundColor: goalComplete ? 'var(--era-success)' : 'var(--era-accent)',
+                      boxShadow: goalComplete
+                        ? '0 0 8px color-mix(in srgb, var(--era-success) 55%, transparent)'
+                        : 'none',
+                    }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between text-[10px]" style={{ color: 'var(--era-text-muted)' }}>
+                  <span>Daily goal</span>
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void updateTodayWellness({ waterTarget: Math.max(1, safeTarget - 1) })
+                      }
+                      aria-label="Decrease water goal"
+                      className="px-1.5 py-0.5 font-bold era-mono"
+                      style={{
+                        backgroundColor: 'var(--era-surface-alt)',
+                        border: '1px solid var(--era-border)',
+                        borderRadius: '4px',
+                      }}
+                    >
+                      −
+                    </button>
+                    <span className="era-mono font-semibold px-1" style={{ color: 'var(--era-text-primary)' }}>
+                      {safeTarget}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void updateTodayWellness({ waterTarget: Math.min(24, safeTarget + 1) })
+                      }
+                      aria-label="Increase water goal"
+                      className="px-1.5 py-0.5 font-bold era-mono"
+                      style={{
+                        backgroundColor: 'var(--era-surface-alt)',
+                        border: '1px solid var(--era-border)',
+                        borderRadius: '4px',
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Workout Timer */}
           {!activeLog.minimumMode && (

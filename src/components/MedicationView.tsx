@@ -511,44 +511,136 @@ export const MedicationView: React.FC<MedicationViewProps> = ({ cardClass, butto
                   borderRadius: 'var(--era-radius-input)',
                 }}
               >
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Droplets className="w-3.5 h-3.5" style={{ color: 'var(--era-accent)' }} />
-                  Water Intake
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-lg font-bold era-mono tabular-nums">
-                    {todayWellness.waterGlasses}/{todayWellness.waterTarget}
-                  </span>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void updateTodayWellness({
-                          waterGlasses: Math.max(0, todayWellness.waterGlasses - 1),
-                        })
-                      }
-                      className="w-6 h-6 text-xs font-bold rounded"
-                      style={{ backgroundColor: 'var(--era-surface)' }}
-                    >
-                      -
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void updateTodayWellness({
-                          waterGlasses: Math.min(20, todayWellness.waterGlasses + 1),
-                        })
-                      }
-                      className="w-6 h-6 text-xs font-bold rounded"
-                      style={{
-                        backgroundColor: 'var(--era-accent)',
-                        color: 'var(--era-accent-text)',
-                      }}
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
+                {(() => {
+                  const safeTarget = Math.max(1, Math.min(24, todayWellness.waterTarget || 8));
+                  const glasses = todayWellness.waterGlasses;
+                  const capped = Math.min(glasses, safeTarget);
+                  const bonus = Math.max(0, glasses - safeTarget);
+                  const goalComplete = glasses >= safeTarget;
+                  const pct = Math.min(100, Math.round((glasses / safeTarget) * 100));
+                  return (
+                    <>
+                      <div className="flex items-center justify-between gap-1 text-xs font-semibold">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Droplets
+                            className="w-3.5 h-3.5"
+                            style={{ color: goalComplete ? 'var(--era-success)' : 'var(--era-accent)' }}
+                          />
+                          Water Intake
+                        </span>
+                        {goalComplete && (
+                          <span
+                            className="px-1.5 py-0.5 text-[10px] font-bold era-mono"
+                            style={{
+                              backgroundColor: 'color-mix(in srgb, var(--era-success) 18%, var(--era-surface))',
+                              color: 'var(--era-success)',
+                              border: '1px solid color-mix(in srgb, var(--era-success) 45%, transparent)',
+                              borderRadius: '4px',
+                            }}
+                          >
+                            {bonus > 0 ? `+${bonus} extra` : 'Goal!'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-lg font-bold era-mono tabular-nums">
+                          {capped}/{safeTarget}
+                        </span>
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updateTodayWellness({
+                                waterGlasses: Math.max(0, glasses - 1),
+                              })
+                            }
+                            aria-label="Decrease water glasses"
+                            className="w-6 h-6 text-xs font-bold rounded"
+                            style={{ backgroundColor: 'var(--era-surface)' }}
+                          >
+                            −
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updateTodayWellness({
+                                waterGlasses: Math.min(30, glasses + 1),
+                              })
+                            }
+                            aria-label="Increase water glasses"
+                            className="w-6 h-6 text-xs font-bold rounded"
+                            style={{
+                              backgroundColor: goalComplete ? 'var(--era-success)' : 'var(--era-accent)',
+                              color: 'var(--era-accent-text)',
+                            }}
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+
+                      <div
+                        className="h-1.5 w-full rounded-full overflow-hidden"
+                        style={{ backgroundColor: 'var(--era-surface)' }}
+                      >
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor: goalComplete ? 'var(--era-success)' : 'var(--era-accent)',
+                            boxShadow: goalComplete
+                              ? '0 0 8px color-mix(in srgb, var(--era-success) 55%, transparent)'
+                              : 'none',
+                          }}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between text-[10px]" style={{ color: 'var(--era-text-muted)' }}>
+                        <span>Goal</span>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updateTodayWellness({
+                                waterTarget: Math.max(1, safeTarget - 1),
+                              })
+                            }
+                            aria-label="Decrease daily water target"
+                            className="px-1.5 py-0.5 font-bold era-mono"
+                            style={{
+                              backgroundColor: 'var(--era-surface)',
+                              border: '1px solid var(--era-border)',
+                              borderRadius: '4px',
+                            }}
+                          >
+                            −
+                          </button>
+                          <span className="era-mono font-bold px-0.5" style={{ color: 'var(--era-text-primary)' }}>
+                            {safeTarget}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updateTodayWellness({
+                                waterTarget: Math.min(24, safeTarget + 1),
+                              })
+                            }
+                            aria-label="Increase daily water target"
+                            className="px-1.5 py-0.5 font-bold era-mono"
+                            style={{
+                              backgroundColor: 'var(--era-surface)',
+                              border: '1px solid var(--era-border)',
+                              borderRadius: '4px',
+                            }}
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
 
               <div

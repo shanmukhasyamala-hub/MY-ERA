@@ -50,6 +50,7 @@ interface NotificationsContextValue {
   enablePushNotifications: () => Promise<PushEnableResult>;
   updateNotificationPreferences: (next: NotificationPreferences) => Promise<void>;
   toggleMasterNotifications: (enabled: boolean) => Promise<void>;
+  toggleClassReminder5Min: (enabled: boolean) => Promise<void>;
   toggleNotificationType: (type: NotificationType, enabled: boolean) => Promise<void>;
   sendThemedAlert: (
     type: NotificationType,
@@ -62,12 +63,106 @@ interface NotificationsContextValue {
   removeDevice: (deviceId: string) => Promise<void>;
 }
 
+const CLASS_REMINDER_STORAGE_KEY = 'my_era_preclass_notified_v1';
+
+function parseStartTimeToMinutes(raw: string): number | null {
+  const clean = (raw || '').trim();
+  if (!clean) return null;
+  const match = clean.match(/^(\d{1,2})\s*:\s*(\d{2})(?:\s*(am|pm))?$/i);
+  if (!match) return null;
+  let hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const meridiem = match[3]?.toLowerCase();
+  if (Number.isNaN(hours) || Number.isNaN(minutes) || minutes < 0 || minutes > 59) return null;
+  if (meridiem) {
+    if (hours < 1 || hours > 12) return null;
+    if (meridiem === 'pm' && hours !== 12) hours += 12;
+    if (meridiem === 'am' && hours === 12) hours = 0;
+  } else if (hours < 0 || hours > 23) {
+    return null;
+  }
+  return hours * 60 + minutes;
+}
+
+function getNowPartsInTimezone(timezone?: string): {
+  dateKey: string;
+  dayOfWeek: number;
+  minutesOfDay: number;
+} {
+  const now = new Date();
+  const dateKey = getDateKeyInTimezone(timezone);
+  try {
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone || undefined,
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const parts = fmt.formatToParts(now);
+    const weekdayStr = parts.find((p) => p.type === 'weekday')?.value || '';
+    const hourVal = Number(parts.find((p) => p.type === 'hour')?.value ?? now.getHours());
+    const minVal = Number(parts.find((p) => p.type === 'minute')?.value ?? now.getMinutes());
+    const weekdayMap: Record<string, number> = {
+      Sun: 0,
+      Mon: 1,
+      Tue: 2,
+      Wed: 3,
+      Thu: 4,
+      Fri: 5,
+      Sat: 6,
+    };
+    const dayOfWeek = weekdayMap[weekdayStr] ?? now.getDay();
+    const safeHour = hourVal === 24 ? 0 : hourVal;
+    return {
+      dateKey,
+      dayOfWeek,
+      minutesOfDay: safeHour * 60 + minVal,
+    };
+  } catch {
+    return {
+      dateKey,
+      dayOfWeek: now.getDay(),
+      minutesOfDay: now.getHours() * 60 + now.getMinutes(),
+    };
+  }
+}
+
+function hasNotifiedClassToday(dateKey: string, slotId: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.localStorage.getItem(CLASS_REMINDER_STORAGE_KEY);
+    if (!raw) return false;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return map[`${dateKey}_${slotId}`] === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markClassNotifiedToday(dateKey: string, slotId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(CLASS_REMINDER_STORAGE_KEY);
+    const prev = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    // Prune keys from earlier dates so localStorage stays clean
+    const next: Record<string, string> = {};
+    for (const [k, v] of Object.entries(prev)) {
+      if (k.startsWith(`${dateKey}_`)) next[k] = v;
+    }
+    next[`${dateKey}_${slotId}`] = '1';
+    window.localStorage.setItem(CLASS_REMINDER_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 const NotificationsContext = createContext<NotificationsContextValue | null>(null);
 
 export function NotificationsProvider({ children }: { children: React.ReactNode }) {
   const { user, profile, goals, saveProfileChanges } = useAuth();
   const { theme, notify } = useTheme();
-  const { tasks, medications } = useDailyData();
+  const { tasks, medications, timetable } = useDailyData();
   const { currentMonthAlerts: budgetAlerts, budgets } = useFinanceData();
   const savingsGoals = useMemo(
     () => budgets.filter((b) => b.kind === 'savings-goal'),
@@ -192,6 +287,16 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       await updateNotificationPreferences({
         ...preferences,
         masterEnabled: enabled,
+      });
+    },
+    [preferences, updateNotificationPreferences]
+  );
+
+  const toggleClassReminder5Min = useCallback(
+    async (enabled: boolean) => {
+      await updateNotificationPreferences({
+        ...preferences,
+        classReminder5Min: enabled,
       });
     },
     [preferences, updateNotificationPreferences]
@@ -388,6 +493,80 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     sendThemedAlert,
   ]);
 
+  // 5-Minute Pre-Class Timetable Reminder Scheduler (checks every 30s while app is open)
+  useEffect(() => {
+    if (!user || !profile) return;
+    if (!preferences.masterEnabled || preferences.classReminder5Min === false) return;
+    if (timetable.length === 0) return;
+
+    const checkUpcomingClasses = () => {
+      const { dateKey, dayOfWeek, minutesOfDay } = getNowPartsInTimezone(profile.timezone);
+      const todaysSlots = timetable.filter((slot) => slot.dayOfWeek === dayOfWeek);
+
+      for (const slot of todaysSlots) {
+        const startMinutes = parseStartTimeToMinutes(slot.startTime);
+        if (startMinutes === null) continue;
+        const minutesUntil = startMinutes - minutesOfDay;
+
+        // Fire when class starts within the next 5 minutes (1..5 mins ahead), once per day per class
+        if (minutesUntil > 0 && minutesUntil <= 5) {
+          const dedupeKey = `preclass_${dateKey}_${slot.id}`;
+          if (
+            evaluatedKeysRef.current.has(dedupeKey) ||
+            hasNotifiedClassToday(dateKey, slot.id)
+          ) {
+            continue;
+          }
+
+          evaluatedKeysRef.current.add(dedupeKey);
+          markClassNotifiedToday(dateKey, slot.id);
+
+          const title = `Class in ${minutesUntil === 1 ? '1 min' : `${minutesUntil} min`}: ${slot.subjectName}`;
+          const roomSegment = slot.room ? ` · Room ${slot.room}` : '';
+          const facultySegment = slot.faculty ? ` · ${slot.faculty}` : '';
+          const body = `Starts at ${slot.startTime}${roomSegment}${facultySegment}`;
+
+          // 1. Theme-styled in-app toast
+          notify(title, body, 'info');
+
+          // 2. Native Service Worker / Web Notification + Firestore history record
+          void (async () => {
+            let pushed = false;
+            if (getBrowserNotificationPermission() === 'granted') {
+              pushed = await showBrowserSystemNotification(title, body, 'education');
+            }
+            try {
+              const saved = await createUserNotification(user.uid, {
+                type: 'study_attendance',
+                title,
+                body,
+                universeId: theme.id,
+                channel: pushed ? 'both' : 'in-app',
+                actionView: 'education',
+                dedupeKey,
+              });
+              setNotifications((prev) => [saved, ...prev]);
+            } catch (err) {
+              console.warn('Could not persist 5-minute class reminder:', err);
+            }
+          })();
+        }
+      }
+    };
+
+    checkUpcomingClasses();
+    const intervalId = window.setInterval(checkUpcomingClasses, 30_000);
+    return () => window.clearInterval(intervalId);
+  }, [
+    user,
+    profile,
+    preferences.masterEnabled,
+    preferences.classReminder5Min,
+    timetable,
+    theme.id,
+    notify,
+  ]);
+
   const markRead = useCallback(
     async (notificationId: string, read = true) => {
       if (!user) return;
@@ -447,6 +626,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       enablePushNotifications,
       updateNotificationPreferences,
       toggleMasterNotifications,
+      toggleClassReminder5Min,
       toggleNotificationType,
       sendThemedAlert,
       markRead,
@@ -466,6 +646,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       enablePushNotifications,
       updateNotificationPreferences,
       toggleMasterNotifications,
+      toggleClassReminder5Min,
       toggleNotificationType,
       sendThemedAlert,
       markRead,

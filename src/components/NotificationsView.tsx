@@ -42,6 +42,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     preferences,
     enablePushNotifications,
     toggleMasterNotifications,
+    toggleClassReminder5Min,
     toggleNotificationType,
     sendThemedAlert,
     markRead,
@@ -464,6 +465,30 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                 Saved to Firestore
               </span>
             </div>
+            {/* 5-Minute Pre-Class Timetable Reminder Toggle */}
+            <label
+              className="flex items-start justify-between gap-3 p-3 cursor-pointer"
+              style={{
+                backgroundColor: 'var(--era-accent-soft)',
+                borderRadius: 'var(--era-radius-input)',
+                border: '1px solid var(--era-accent)',
+              }}
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-bold">Remind me 5 min before each class</p>
+                <p className="text-[11px]" style={{ color: 'var(--era-text-secondary)' }}>
+                  Automatically alerts you 5 minutes before every scheduled class in your uploaded timetable (browser notification + in-app toast).
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={preferences.classReminder5Min !== false}
+                disabled={!preferences.masterEnabled}
+                onChange={(e) => void toggleClassReminder5Min(e.target.checked)}
+                className="mt-1 shrink-0"
+                style={{ accentColor: 'var(--era-accent)' }}
+              />
+            </label>
             <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
               {NOTIFICATION_TYPES.map((item) => (
                 <label

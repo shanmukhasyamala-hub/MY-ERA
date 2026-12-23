@@ -317,14 +317,21 @@ export const ThemeHabitBadge: React.FC<{
 
 /**
  * Interactive Water Glasses / Arcade Flasks / Bakery Teacups Bar
+ * Caps progress at 100% with bonus badge (never shows awkward 10/8 overflow) & editable daily goal.
  */
 export const ThemeHydrationVisual: React.FC<{
   universeId: UniverseId;
   glasses: number;
   target: number;
   onSelectCount: (nextCount: number) => void;
-}> = ({ universeId, glasses, target, onSelectCount }) => {
-  const slots = Math.min(8, Math.max(4, target));
+  onChangeTarget?: (nextTarget: number) => void;
+}> = ({ universeId, glasses, target, onSelectCount, onChangeTarget }) => {
+  const safeTarget = Math.max(1, Math.min(24, Math.round(target || 8)));
+  const cappedCount = Math.min(glasses, safeTarget);
+  const bonusCount = Math.max(0, glasses - safeTarget);
+  const goalComplete = glasses >= safeTarget;
+  const pct = Math.min(100, Math.round((glasses / safeTarget) * 100));
+
   const unitLabel =
     universeId === 'retro-arcade' || universeId === 'storybook-treehouse'
       ? 'Flasks'
@@ -333,29 +340,115 @@ export const ThemeHydrationVisual: React.FC<{
         : 'Glasses';
 
   return (
-    <div className="flex items-center justify-between gap-2">
-      <span className="text-[11px] font-semibold">
-        Water: <strong className="era-mono tabular-nums">{glasses}/{target}</strong> {unitLabel}
-      </span>
-      <div className="flex items-center gap-1" role="group" aria-label="Water intake tracker">
-        {Array.from({ length: slots }).map((_, idx) => {
-          const filled = idx < glasses;
-          const nextValue = idx + 1 === glasses ? idx : idx + 1;
-          return (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => onSelectCount(nextValue)}
-              aria-label={`Set water intake to ${nextValue}`}
-              className="w-4 h-5 rounded-sm transition-transform hover:scale-110"
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+          <span>
+            Water:{' '}
+            <strong className="era-mono tabular-nums">
+              {cappedCount}/{safeTarget}
+            </strong>{' '}
+            {unitLabel}
+          </span>
+          {goalComplete && (
+            <span
+              className="px-1.5 py-0.5 text-[10px] font-bold era-mono"
               style={{
-                backgroundColor: filled ? 'var(--era-accent)' : 'rgba(128, 128, 128, 0.22)',
-                border: '1px solid var(--era-border-strong)',
+                backgroundColor: 'color-mix(in srgb, var(--era-success) 18%, var(--era-surface))',
+                color: 'var(--era-success)',
+                border: '1px solid color-mix(in srgb, var(--era-success) 45%, transparent)',
+                borderRadius: '4px',
               }}
-            />
-          );
-        })}
+            >
+              {bonusCount > 0 ? `+${bonusCount} bonus` : 'Goal Complete!'}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1" role="group" aria-label="Water intake controls">
+          <button
+            type="button"
+            onClick={() => onSelectCount(Math.max(0, glasses - 1))}
+            aria-label="Decrease water intake"
+            className="w-6 h-6 text-xs font-bold flex items-center justify-center"
+            style={{
+              backgroundColor: 'var(--era-surface)',
+              border: '1px solid var(--era-border-strong)',
+              borderRadius: '6px',
+            }}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectCount(Math.min(30, glasses + 1))}
+            aria-label="Log one more glass of water"
+            className="w-6 h-6 text-xs font-bold flex items-center justify-center"
+            style={{
+              backgroundColor: goalComplete ? 'var(--era-success)' : 'var(--era-accent)',
+              color: 'var(--era-accent-text)',
+              borderRadius: '6px',
+            }}
+          >
+            +
+          </button>
+        </div>
       </div>
+
+      {/* Capped 100% Theme Progress Bar with Success/Accent Glow */}
+      <div
+        className="h-2 w-full rounded-full overflow-hidden"
+        style={{ backgroundColor: 'var(--era-surface)' }}
+      >
+        <div
+          className="h-full rounded-full transition-all duration-300"
+          style={{
+            width: `${pct}%`,
+            backgroundColor: goalComplete ? 'var(--era-success)' : 'var(--era-accent)',
+            boxShadow: goalComplete
+              ? '0 0 10px color-mix(in srgb, var(--era-success) 55%, transparent)'
+              : 'none',
+          }}
+        />
+      </div>
+
+      {/* Direct Editable Daily Goal */}
+      {onChangeTarget && (
+        <div className="flex items-center justify-between text-[10px]" style={{ color: 'var(--era-text-muted)' }}>
+          <span>Daily goal</span>
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onChangeTarget(Math.max(1, safeTarget - 1))}
+              aria-label="Decrease daily water goal"
+              className="px-1.5 py-0.5 font-bold era-mono hover:opacity-80"
+              style={{
+                backgroundColor: 'var(--era-surface)',
+                border: '1px solid var(--era-border)',
+                borderRadius: '4px',
+              }}
+            >
+              −
+            </button>
+            <span className="era-mono font-semibold px-1" style={{ color: 'var(--era-text-primary)' }}>
+              {safeTarget}
+            </span>
+            <button
+              type="button"
+              onClick={() => onChangeTarget(Math.min(24, safeTarget + 1))}
+              aria-label="Increase daily water goal"
+              className="px-1.5 py-0.5 font-bold era-mono hover:opacity-80"
+              style={{
+                backgroundColor: 'var(--era-surface)',
+                border: '1px solid var(--era-border)',
+                borderRadius: '4px',
+              }}
+            >
+              +
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

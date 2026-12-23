@@ -94,6 +94,7 @@ export function normalizeNotificationPreferences(
   return {
     masterEnabled: raw?.masterEnabled ?? DEFAULT_NOTIFICATION_PREFERENCES.masterEnabled,
     pushEnabled: raw?.pushEnabled ?? DEFAULT_NOTIFICATION_PREFERENCES.pushEnabled,
+    classReminder5Min: raw?.classReminder5Min ?? true,
     types: {
       task_reminder: rawTypes.task_reminder ?? true,
       upcoming_deadline: rawTypes.upcoming_deadline ?? true,

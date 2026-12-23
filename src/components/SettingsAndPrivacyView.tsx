@@ -159,6 +159,7 @@ export const SettingsAndPrivacyView: React.FC<SettingsAndPrivacyViewProps> = ({
     devices,
     enablePushNotifications,
     toggleMasterNotifications,
+    toggleClassReminder5Min,
     toggleNotificationType,
     removeDevice,
   } = useNotifications();
@@ -1598,6 +1599,30 @@ export const SettingsAndPrivacyView: React.FC<SettingsAndPrivacyViewProps> = ({
               </button>
             </div>
           </div>
+
+          <label
+            className="flex items-start justify-between gap-3 p-3.5 cursor-pointer"
+            style={{
+              backgroundColor: 'var(--era-accent-soft)',
+              border: '1px solid var(--era-accent)',
+              borderRadius: 'var(--era-radius-input)',
+            }}
+          >
+            <div>
+              <p className="text-xs font-bold">Remind me 5 min before each class</p>
+              <p className="text-[11px]" style={{ color: 'var(--era-text-secondary)' }}>
+                Automatically triggers a pre-class notification (“Class in 5 min: Subject”) for every scheduled class in your timetable.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={preferences.classReminder5Min !== false}
+              disabled={!preferences.masterEnabled}
+              onChange={(e) => void toggleClassReminder5Min(e.target.checked)}
+              className="mt-1 shrink-0"
+              style={{ accentColor: 'var(--era-accent)' }}
+            />
+          </label>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {NOTIFICATION_TYPES.map((item) => (
