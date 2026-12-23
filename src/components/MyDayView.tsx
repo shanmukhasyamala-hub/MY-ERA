@@ -9,8 +9,6 @@ import {
   Droplets,
   Feather,
   Flame,
-  Mic,
-  MicOff,
   Pause,
   Play,
   Plus,
@@ -23,6 +21,8 @@ import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { useDailyData } from '../hooks/useDailyData';
 import { usePhase4Data } from '../hooks/usePhase4Data';
+import { useVoiceNoteRecorder } from '../hooks/useVoiceNoteRecorder';
+import { VoiceNoteControls } from './VoiceNoteControls';
 import { DAY_NAMES_FULL, isHabitScheduledForDay } from '../utils/lifeMath';
 import type { CheckItem, DailyLog, UserTask } from '../types';
 
@@ -120,79 +120,20 @@ export const MyDayView: React.FC<MyDayViewProps> = ({ cardClass, buttonClass, on
     }
   }, [selectedDate, activeLog]);
 
-  // Voice-to-text state
-  const [listening, setListening] = useState(false);
-  const recognitionRef = useRef<unknown>(null);
+  // Voice-to-text with Pause / Resume (keeps one continuous Brain Dump note across pauses)
+  const brainDumpRef = useRef(brainDump);
+  brainDumpRef.current = brainDump;
 
-  const toggleVoiceInput = () => {
-    playThemeTapSound();
-    if (listening) {
-      const rec = recognitionRef.current as { stop?: () => void } | null;
-      rec?.stop?.();
-      setListening(false);
-      return;
-    }
-    const w = window as unknown as {
-      SpeechRecognition?: new () => {
-        continuous: boolean;
-        interimResults: boolean;
-        lang: string;
-        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        continuous: boolean;
-        interimResults: boolean;
-        lang: string;
-        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-    };
-    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      notify(
-        'Voice dictation unavailable',
-        'Your browser does not support Web Speech Recognition. Type freely in the brain dump box.',
-        'warning'
-      );
-      return;
-    }
-    try {
-      const rec = new SpeechRec();
-      rec.continuous = true;
-      rec.interimResults = false;
-      rec.lang = profile?.language === 'en' ? 'en-US' : profile?.language || 'en-US';
-      rec.onresult = (event) => {
-        let added = '';
-        for (let i = 0; i < event.results.length; i++) {
-          added += event.results[i][0]?.transcript || '';
-        }
-        if (added.trim()) {
-          setBrainDump((prev) => (prev ? `${prev.trim()}\n${added.trim()}` : added.trim()));
-        }
-      };
-      rec.onerror = () => setListening(false);
-      rec.onend = () => setListening(false);
-      recognitionRef.current = rec;
-      rec.start();
-      setListening(true);
-    } catch {
-      setListening(false);
-    }
-  };
-
-  useEffect(() => {
-    return () => {
-      const rec = recognitionRef.current as { stop?: () => void } | null;
-      rec?.stop?.();
-    };
-  }, []);
+  const voiceRecorder = useVoiceNoteRecorder({
+    lang: profile?.language === 'en' ? 'en-US' : profile?.language || 'en-US',
+    getCurrentText: () => brainDumpRef.current,
+    onTextChange: (nextText) => setBrainDump(nextText.slice(0, 4000)),
+    onSave: async (finalText) => {
+      await saveDailyLog(selectedDate, { brainDump: finalText.slice(0, 4000) });
+      notify('Brain dump voice note saved', selectedDate, 'success');
+    },
+    onUnavailable: (title, msg) => notify(title, msg, 'warning'),
+  });
 
   // Quick Task add
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -847,21 +788,33 @@ export const MyDayView: React.FC<MyDayViewProps> = ({ cardClass, buttonClass, on
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold era-display">Brain Dump &amp; Voice Capture</h2>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={toggleVoiceInput}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
-                  style={{
-                    backgroundColor: listening ? 'var(--era-danger)' : 'var(--era-surface-alt)',
-                    color: listening ? '#FFFFFF' : 'var(--era-text-primary)',
-                    border: '1px solid var(--era-border-strong)',
-                    borderRadius: 'var(--era-radius-button)',
+              <div className="flex flex-wrap items-center gap-2">
+                <VoiceNoteControls
+                  status={voiceRecorder.status}
+                  formattedTime={voiceRecorder.formattedTime}
+                  idleLabel="Voice Input"
+                  stopLabel="Stop & Save"
+                  onStart={() => {
+                    playThemeTapSound();
+                    voiceRecorder.start();
                   }}
-                >
-                  {listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                  {listening ? 'Stop Dictation' : 'Voice Input'}
-                </button>
+                  onPause={() => {
+                    playThemeTapSound();
+                    voiceRecorder.pause();
+                  }}
+                  onResume={() => {
+                    playThemeTapSound();
+                    voiceRecorder.resume();
+                  }}
+                  onStopAndSave={() => {
+                    playThemeTapSound();
+                    void voiceRecorder.stopAndSave();
+                  }}
+                  onDiscard={() => {
+                    playThemeTapSound();
+                    voiceRecorder.discard();
+                  }}
+                />
                 <button
                   type="button"
                   disabled={!brainDump.trim()}
@@ -884,24 +837,44 @@ export const MyDayView: React.FC<MyDayViewProps> = ({ cardClass, buttonClass, on
               maxLength={4000}
               value={brainDump}
               onChange={(e) => setBrainDump(e.target.value)}
-              placeholder="Pour out every floating thought, half-baked idea, or to-do..."
+              placeholder={
+                voiceRecorder.isRecording
+                  ? 'Recording... pause anytime and resume into this exact same note.'
+                  : voiceRecorder.isPaused
+                    ? 'Paused — click Resume to continue speaking or edit text freely.'
+                    : 'Pour out every floating thought, half-baked idea, or to-do...'
+              }
               className="w-full p-3 text-sm outline-none resize-y"
               style={{
                 backgroundColor: 'var(--era-surface-alt)',
                 color: 'var(--era-text-primary)',
-                border: '1px solid var(--era-border-strong)',
+                border: voiceRecorder.isRecording
+                  ? '1.5px solid var(--era-danger)'
+                  : voiceRecorder.isPaused
+                    ? '1.5px solid #D97706'
+                    : '1px solid var(--era-border-strong)',
                 borderRadius: 'var(--era-radius-input)',
               }}
             />
 
             <div className="flex items-center justify-between text-xs">
               <span style={{ color: 'var(--era-text-muted)' }}>
-                {listening ? 'Listening via microphone...' : `${brainDump.length} / 4000 chars`}
+                {voiceRecorder.isRecording
+                  ? `Recording (${voiceRecorder.formattedTime}) — pauses stay in this same note`
+                  : voiceRecorder.isPaused
+                    ? `Paused at ${voiceRecorder.formattedTime} — click Resume to keep talking`
+                    : `${brainDump.length} / 4000 chars`}
               </span>
               <button
                 type="button"
                 disabled={savingDraft}
-                onClick={() => void handleSaveLog(false)}
+                onClick={() => {
+                  if (voiceRecorder.isActive) {
+                    void voiceRecorder.stopAndSave();
+                  } else {
+                    void handleSaveLog(false);
+                  }
+                }}
                 className="px-3.5 py-1.5 text-xs font-semibold"
                 style={{
                   backgroundColor: 'var(--era-accent)',

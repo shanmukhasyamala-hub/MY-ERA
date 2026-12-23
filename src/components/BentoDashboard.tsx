@@ -13,8 +13,6 @@ import {
   Flame,
   GraduationCap,
   HeartPulse,
-  Mic,
-  MicOff,
   Moon,
   Pause,
   Pill,
@@ -32,6 +30,7 @@ import { useTheme } from '../hooks/useTheme';
 import { useDailyData } from '../hooks/useDailyData';
 import { useFinanceData } from '../hooks/useFinanceData';
 import { usePhase4Data } from '../hooks/usePhase4Data';
+import { useVoiceNoteRecorder } from '../hooks/useVoiceNoteRecorder';
 import {
   computeAttendanceStats,
   computeHabitStreak,
@@ -48,6 +47,7 @@ import {
   ThemeQuestDial,
 } from './ThemeBentoVisuals';
 import { AmbientSoundscapeMixer } from './AmbientSoundscapeMixer';
+import { VoiceNoteControls } from './VoiceNoteControls';
 import {
   DEFAULT_BENTO_LAYOUT,
   type BentoWidgetId,
@@ -78,27 +78,6 @@ const MOOD_LABELS: Record<number, string> = {
 };
 
 const EXPENSE_CATEGORIES = ['Food', 'Travel', 'Study', 'Subscriptions', 'Shopping', 'Bills', 'Other'];
-
-interface SpeechRecognitionEventLike {
-  results: {
-    [index: number]: {
-      [index: number]: { transcript: string };
-      isFinal?: boolean;
-    };
-    length: number;
-  };
-}
-
-interface SpeechRecognitionLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
 
 function formatMoney(amount: number, currency: string): string {
   try {
@@ -202,70 +181,29 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
     return () => window.clearInterval(id);
   }, [focusRunning, notify]);
 
-  // Card 6: Quick Notes + Voice Brain Dump
+  // Card 6: Quick Notes + Voice Brain Dump (with Pause / Resume — never auto-splits notes)
   const [noteInput, setNoteInput] = useState('');
-  const [isListening, setIsListening] = useState(false);
   const [noteSource, setNoteSource] = useState<'text' | 'voice'>('text');
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const noteInputRef = useRef(noteInput);
+  noteInputRef.current = noteInput;
 
-  useEffect(() => {
-    return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore cleanup error
-      }
-    };
-  }, []);
-
-  const toggleVoiceDictation = () => {
-    playThemeTapSound();
-    if (isListening) {
-      recognitionRef.current?.stop();
-      setIsListening(false);
-      return;
-    }
-
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    };
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      notify(
-        'Voice input unavailable',
-        'Your browser does not support Speech Recognition. You can type your note directly.',
-        'warning'
-      );
-      return;
-    }
-
-    const rec = new SpeechRec();
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.lang = 'en-US';
-    rec.onresult = (event) => {
-      let transcript = '';
-      for (let i = 0; i < event.results.length; i++) {
-        transcript += event.results[i][0]?.transcript || '';
-      }
-      setNoteInput(transcript.trim());
+  const quickVoiceRecorder = useVoiceNoteRecorder({
+    lang: 'en-US',
+    getCurrentText: () => noteInputRef.current,
+    onTextChange: (nextText) => {
+      setNoteInput(nextText.slice(0, 800));
       setNoteSource('voice');
-    };
-    rec.onerror = () => {
-      setIsListening(false);
-    };
-    rec.onend = () => {
-      setIsListening(false);
-    };
-    recognitionRef.current = rec;
-    setIsListening(true);
-    try {
-      rec.start();
-    } catch {
-      setIsListening(false);
-    }
-  };
+    },
+    onSave: async (finalText) => {
+      await addNote(finalText.slice(0, 800), 'voice');
+      setNoteInput('');
+      setNoteSource('text');
+    },
+    onDiscard: (restoredText) => {
+      if (!restoredText.trim()) setNoteSource('text');
+    },
+    onUnavailable: (title, msg) => notify(title, msg, 'warning'),
+  });
 
   // ================= DERIVED CARD METRICS =================
 
@@ -444,6 +382,11 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
 
   const handleQuickNoteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (quickVoiceRecorder.isActive) {
+      playThemeTapSound();
+      await quickVoiceRecorder.stopAndSave();
+      return;
+    }
     if (!noteInput.trim()) return;
     playThemeTapSound();
     await addNote(noteInput.trim(), noteSource);
@@ -1538,49 +1481,57 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
                   value={noteInput}
                   onChange={(e) => {
                     setNoteInput(e.target.value);
-                    if (noteSource === 'voice' && !isListening) setNoteSource('text');
+                    if (noteSource === 'voice' && !quickVoiceRecorder.isActive) {
+                      setNoteSource('text');
+                    }
                   }}
                   placeholder={
-                    isListening
-                      ? 'Listening... speak your thought'
-                      : 'Voice note or type anything...'
+                    quickVoiceRecorder.isRecording
+                      ? 'Recording... pause anytime and resume into this note'
+                      : quickVoiceRecorder.isPaused
+                        ? 'Paused — click Resume to keep talking'
+                        : 'Voice note or type anything...'
                   }
                   className="w-full px-3 py-2 text-xs outline-none resize-none"
                   style={{
                     backgroundColor: 'var(--era-surface-alt)',
                     color: 'var(--era-text-primary)',
-                    border: isListening
+                    border: quickVoiceRecorder.isRecording
                       ? '1px solid var(--era-danger)'
-                      : '1px solid var(--era-border)',
+                      : quickVoiceRecorder.isPaused
+                        ? '1px solid #D97706'
+                        : '1px solid var(--era-border)',
                     borderRadius: 'var(--era-radius-input)',
                   }}
                 />
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={toggleVoiceDictation}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold"
-                    style={{
-                      backgroundColor: isListening
-                        ? 'var(--era-danger)'
-                        : 'var(--era-surface-alt)',
-                      color: isListening ? '#FFFFFF' : 'var(--era-text-primary)',
-                      borderRadius: 'var(--era-radius-button)',
-                      border: '1px solid var(--era-border)',
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <VoiceNoteControls
+                    compact
+                    status={quickVoiceRecorder.status}
+                    formattedTime={quickVoiceRecorder.formattedTime}
+                    idleLabel="Voice Input"
+                    stopLabel="Stop & Save"
+                    onStart={() => {
+                      playThemeTapSound();
+                      quickVoiceRecorder.start();
                     }}
-                  >
-                    {isListening ? (
-                      <>
-                        <MicOff className="w-3.5 h-3.5" />
-                        Stop Mic
-                      </>
-                    ) : (
-                      <>
-                        <Mic className="w-3.5 h-3.5" />
-                        Voice Input
-                      </>
-                    )}
-                  </button>
+                    onPause={() => {
+                      playThemeTapSound();
+                      quickVoiceRecorder.pause();
+                    }}
+                    onResume={() => {
+                      playThemeTapSound();
+                      quickVoiceRecorder.resume();
+                    }}
+                    onStopAndSave={() => {
+                      playThemeTapSound();
+                      void quickVoiceRecorder.stopAndSave();
+                    }}
+                    onDiscard={() => {
+                      playThemeTapSound();
+                      quickVoiceRecorder.discard();
+                    }}
+                  />
                   <button
                     type="submit"
                     disabled={!noteInput.trim()}

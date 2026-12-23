@@ -4,6 +4,8 @@ import type { UniverseId } from '../types';
 import type { VisionCardStyle } from '../components/visionBoardThemes';
 
 export type DieCutShape = 'rounded' | 'circle' | 'heart' | 'star' | 'scalloped';
+export type StickerCutoutMode = 'keep-bg' | 'remove-bg';
+export type CaptionFontStyle = 'handwritten' | 'serif' | 'sans' | 'mono';
 
 export interface DreamCanvasLayout {
   x: number;
@@ -15,12 +17,15 @@ export interface DreamCanvasLayout {
 
 export interface CanvasStickerItem {
   id: string;
-  kind: 'theme-sticker' | 'emoji' | 'custom-photo' | 'badge';
+  kind: 'sheet-sticker' | 'theme-sticker' | 'emoji' | 'custom-photo' | 'badge';
   x: number;
   y: number;
   rotation: number;
   zIndex: number;
   scale: number;
+  // For 'sheet-sticker'
+  sheetId?: 'sheet-1' | 'sheet-2';
+  sheetStickerId?: string;
   // For 'theme-sticker'
   stickerId?: string;
   themeId?: UniverseId;
@@ -33,12 +38,18 @@ export interface CanvasStickerItem {
   label?: string;
   // For 'badge'
   badgeUniverseId?: UniverseId;
+  // For writable Polaroid / note / ticket / frame stickers (and optional caption on any sticker)
+  writable?: boolean;
+  caption?: string;
+  captionFont?: CaptionFontStyle;
+  captionColor?: string;
 }
 
 export interface CustomStickerAsset {
   id: string;
   label: string;
   shape: DieCutShape;
+  cutoutMode?: StickerCutoutMode;
   dataUrl: string;
   createdAt: number;
 }
@@ -112,7 +123,8 @@ export async function fetchVisionBoardFromFirestore(
         };
       } else if (
         data.docType === 'canvas-item' &&
-        (data.kind === 'theme-sticker' ||
+        (data.kind === 'sheet-sticker' ||
+          data.kind === 'theme-sticker' ||
           data.kind === 'emoji' ||
           data.kind === 'custom-photo' ||
           data.kind === 'badge')
@@ -125,6 +137,10 @@ export async function fetchVisionBoardFromFirestore(
           rotation: Number(data.rotation) || 0,
           zIndex: Number(data.zIndex) || 20,
           scale: Number(data.scale) || 1,
+          sheetId:
+            data.sheetId === 'sheet-1' || data.sheetId === 'sheet-2' ? data.sheetId : undefined,
+          sheetStickerId:
+            typeof data.sheetStickerId === 'string' ? data.sheetStickerId : undefined,
           stickerId: typeof data.stickerId === 'string' ? data.stickerId : undefined,
           themeId: data.themeId as UniverseId | undefined,
           emoji: typeof data.emoji === 'string' ? data.emoji : undefined,
@@ -134,12 +150,26 @@ export async function fetchVisionBoardFromFirestore(
           dataUrl: typeof data.dataUrl === 'string' ? data.dataUrl : undefined,
           label: typeof data.label === 'string' ? data.label : undefined,
           badgeUniverseId: data.badgeUniverseId as UniverseId | undefined,
+          writable: typeof data.writable === 'boolean' ? data.writable : undefined,
+          caption: typeof data.caption === 'string' ? data.caption : undefined,
+          captionFont:
+            data.captionFont === 'handwritten' ||
+            data.captionFont === 'serif' ||
+            data.captionFont === 'sans' ||
+            data.captionFont === 'mono'
+              ? data.captionFont
+              : undefined,
+          captionColor: typeof data.captionColor === 'string' ? data.captionColor : undefined,
         });
       } else if (data.docType === 'custom-sticker' && typeof data.dataUrl === 'string') {
         customStickers.push({
           id: docSnap.id,
           label: typeof data.label === 'string' ? data.label : 'Custom Sticker',
           shape: (data.shape as DieCutShape) || 'rounded',
+          cutoutMode:
+            data.cutoutMode === 'remove-bg' || data.cutoutMode === 'keep-bg'
+              ? data.cutoutMode
+              : undefined,
           dataUrl: data.dataUrl,
           createdAt: Number(data.createdAt) || Date.now(),
         });
@@ -198,6 +228,8 @@ export async function saveCanvasItemToFirestore(
       scale: Number(item.scale.toFixed(2)),
       updatedAt: Date.now(),
     };
+    if (item.sheetId) payload.sheetId = item.sheetId;
+    if (item.sheetStickerId) payload.sheetStickerId = item.sheetStickerId;
     if (item.stickerId) payload.stickerId = item.stickerId;
     if (item.themeId) payload.themeId = item.themeId;
     if (item.emoji) payload.emoji = item.emoji;
@@ -206,6 +238,10 @@ export async function saveCanvasItemToFirestore(
     if (item.dataUrl) payload.dataUrl = item.dataUrl;
     if (item.label) payload.label = item.label;
     if (item.badgeUniverseId) payload.badgeUniverseId = item.badgeUniverseId;
+    if (typeof item.writable === 'boolean') payload.writable = item.writable;
+    if (typeof item.caption === 'string') payload.caption = item.caption;
+    if (item.captionFont) payload.captionFont = item.captionFont;
+    if (item.captionColor) payload.captionColor = item.captionColor;
 
     await setDoc(doc(db, 'users', uid, 'vision', item.id), payload, { merge: true });
   } catch {
@@ -226,17 +262,15 @@ export async function saveCustomStickerToFirestore(
   asset: CustomStickerAsset
 ): Promise<void> {
   try {
-    await setDoc(
-      doc(db, 'users', uid, 'vision', asset.id),
-      {
-        docType: 'custom-sticker',
-        label: asset.label,
-        shape: asset.shape,
-        dataUrl: asset.dataUrl,
-        createdAt: asset.createdAt,
-      },
-      { merge: true }
-    );
+    const payload: Record<string, unknown> = {
+      docType: 'custom-sticker',
+      label: asset.label,
+      shape: asset.shape,
+      dataUrl: asset.dataUrl,
+      createdAt: asset.createdAt,
+    };
+    if (asset.cutoutMode) payload.cutoutMode = asset.cutoutMode;
+    await setDoc(doc(db, 'users', uid, 'vision', asset.id), payload, { merge: true });
   } catch {
     // Local cache already persisted cleanly
   }

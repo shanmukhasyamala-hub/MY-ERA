@@ -20,6 +20,7 @@ import {
   Sparkles,
   Sticker,
   Trash2,
+  Type,
   X,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
@@ -37,6 +38,7 @@ import {
   saveDreamLayoutToFirestore,
   saveVisionBoardLocal,
   type CanvasStickerItem,
+  type CaptionFontStyle,
   type CustomStickerAsset,
   type DreamCanvasLayout,
   type VisionBoardCanvasState,
@@ -51,6 +53,8 @@ import {
 } from './visionBoardThemes';
 import { DieCutSticker, getStickerDef } from './visionBoardStickers';
 import { VisionStickerDrawer } from './VisionStickerDrawer';
+import { SheetStickerImage } from './SheetStickerImage';
+import { getSheetStickerDef, type SheetStickerDef } from '../utils/stickerSheetSlicer';
 
 interface MyDreamsViewProps {
   cardClass: string;
@@ -92,6 +96,33 @@ const DREAM_CATEGORIES: Array<{ id: DreamCategory | 'all'; label: string; gradie
   { id: 'fitness', label: 'Fitness', gradient: 'linear-gradient(135deg, #EC4899, #F97316)' },
   { id: 'travel', label: 'Travel Bucket List', gradient: 'linear-gradient(135deg, #14B8A6, #0EA5E9)' },
 ];
+
+const CAPTION_FONTS: Array<{ id: CaptionFontStyle; label: string; family: string }> = [
+  { id: 'handwritten', label: 'Handwritten', family: '"Caveat", "Segoe Script", "Comic Sans MS", cursive' },
+  { id: 'serif', label: 'Serif', family: 'Georgia, "Times New Roman", serif' },
+  { id: 'sans', label: 'Sans', family: 'system-ui, -apple-system, sans-serif' },
+  { id: 'mono', label: 'Typewriter', family: '"Courier New", ui-monospace, monospace' },
+];
+
+const CAPTION_COLORS = [
+  { id: '#1E293B', label: 'Ink' },
+  { id: '#7C2D12', label: 'Sepia' },
+  { id: '#BE185D', label: 'Rose' },
+  { id: '#1D4ED8', label: 'Cobalt' },
+  { id: '#065F46', label: 'Forest' },
+  { id: '#FFFFFF', label: 'White' },
+];
+
+function getCaptionFontFamily(font?: CaptionFontStyle): string {
+  return CAPTION_FONTS.find((f) => f.id === font)?.family || CAPTION_FONTS[0].family;
+}
+
+function isWritableLabel(label?: string): boolean {
+  if (!label) return false;
+  return /(polaroid|note|ticket|clipboard|scroll|bubble|cloud|menu|postcard|stamp|tag|journal|sketchbook|storybook|book|envelope|map|doily|letter|pass|frame|card)/i.test(
+    label
+  );
+}
 
 function categoryMeta(cat?: DreamCategory) {
   return (
@@ -310,6 +341,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
   canvasStateRef.current = canvasState;
 
   const [selected, setSelected] = useState<SelectedEntity>(null);
+  const [editingCaptionItemId, setEditingCaptionItemId] = useState<string | null>(null);
   const [canvasWidth, setCanvasWidth] = useState(1040);
   const canvasAreaRef = useRef<HTMLDivElement | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
@@ -419,6 +451,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
       if (e.key === 'Escape') {
         setPdfMenuOpen(false);
         setSelected(null);
+        setEditingCaptionItemId(null);
         if (!editSaving) setEditingGoal(null);
         if (!deleting) setPendingDelete(null);
       }
@@ -722,10 +755,48 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     if (user) void saveCanvasItemToFirestore(user.uid, newItem);
   };
 
+  const handleAddSheetSticker = (def: SheetStickerDef) => {
+    const isWritable = Boolean(def.writable);
+    dropCanvasItem({
+      kind: 'sheet-sticker',
+      sheetId: def.sheetId,
+      sheetStickerId: def.id,
+      themeId: def.universeId,
+      label: def.label,
+      writable: isWritable,
+      captionFont: isWritable ? 'handwritten' : undefined,
+      captionColor: isWritable ? '#1E293B' : undefined,
+      scale: isWritable ? 1.25 : 1.05,
+    });
+    notify(
+      'Sticker pinned to board',
+      isWritable
+        ? `${def.label} — click it to write a custom caption!`
+        : def.label,
+      'success'
+    );
+  };
+
   const handleAddThemeSticker = (stickerId: string, themeId: UniverseId) => {
-    dropCanvasItem({ kind: 'theme-sticker', stickerId, themeId, scale: 1 });
     const def = getStickerDef(stickerId);
-    notify('Sticker pinned to board', def?.label || 'Drag or rotate it anywhere!', 'success');
+    const isWritable = isWritableLabel(def?.label);
+    dropCanvasItem({
+      kind: 'theme-sticker',
+      stickerId,
+      themeId,
+      label: def?.label,
+      writable: isWritable,
+      captionFont: isWritable ? 'handwritten' : undefined,
+      captionColor: isWritable ? '#1E293B' : undefined,
+      scale: 1,
+    });
+    notify(
+      'Sticker pinned to board',
+      isWritable
+        ? `${def?.label || 'Sticker'} — click Edit Text to write on it!`
+        : def?.label || 'Drag or rotate it anywhere!',
+      'success'
+    );
   };
 
   const handleAddBadge = (badgeUniverseId: UniverseId) => {
@@ -1278,102 +1349,223 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     const itemName =
       item.kind === 'badge'
         ? OFFICIAL_ENAMEL_BADGES.find((b) => b.universeId === item.badgeUniverseId)?.title || 'Badge'
-        : item.kind === 'theme-sticker'
-          ? getStickerDef(item.stickerId)?.label || 'Sticker'
-          : item.kind === 'emoji'
-            ? `${item.emoji} Sticker`
-            : item.label || 'Photo Sticker';
+        : item.kind === 'sheet-sticker'
+          ? getSheetStickerDef(item.sheetStickerId)?.label || item.label || 'Sticker'
+          : item.kind === 'theme-sticker'
+            ? getStickerDef(item.stickerId)?.label || 'Sticker'
+            : item.kind === 'emoji'
+              ? `${item.emoji} Sticker`
+              : item.label || 'Photo Sticker';
+
+    const captionOpen = editingCaptionItemId === item.id;
 
     return (
       <div
         data-pdf-hide="true"
         data-no-drag="true"
-        className="sticky top-2 z-50 mx-auto mb-3 w-fit max-w-full flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-xl shadow-xl"
-        style={{
-          backgroundColor: 'rgba(15, 23, 42, 0.94)',
-          color: '#F8FAFC',
-          border: '1px solid rgba(255, 255, 255, 0.2)',
-        }}
+        className="sticky top-2 z-50 mx-auto mb-3 w-fit max-w-full flex flex-col items-center gap-1.5"
       >
-        <span className="text-[11px] font-bold px-1.5 max-w-[140px] truncate text-[#67E8F9]">
-          {itemName}
-        </span>
-        <span className="w-px h-4 bg-white/20 mx-0.5" />
-        <button
-          type="button"
-          onClick={() => mutateStickerItem(item, { rotation: item.rotation - 10 })}
-          title="Rotate left (-10°)"
-          className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+        <div
+          className="w-fit max-w-full flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-xl shadow-xl"
+          style={{
+            backgroundColor: 'rgba(15, 23, 42, 0.94)',
+            color: '#F8FAFC',
+            border: '1px solid rgba(255, 255, 255, 0.2)',
+          }}
         >
-          <RotateCcw className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => mutateStickerItem(item, { rotation: 0 })}
-          title="Reset rotation"
-          className="px-1.5 py-1 rounded text-[11px] era-mono font-bold hover:bg-white/15"
-        >
-          {Math.round(item.rotation)}°
-        </button>
-        <button
-          type="button"
-          onClick={() => mutateStickerItem(item, { rotation: item.rotation + 10 })}
-          title="Rotate right (+10°)"
-          className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-        >
-          <RotateCw className="w-3.5 h-3.5" />
-        </button>
-        <span className="w-px h-4 bg-white/20 mx-0.5" />
-        <button
-          type="button"
-          onClick={() =>
-            mutateStickerItem(item, { scale: Math.max(0.55, Number((item.scale - 0.15).toFixed(2))) })
-          }
-          title="Smaller"
-          className="p-1.5 rounded hover:bg-white/15"
-        >
-          <Minimize2 className="w-3.5 h-3.5" />
-        </button>
-        <span className="text-[11px] era-mono font-bold px-0.5">{Math.round(item.scale * 100)}%</span>
-        <button
-          type="button"
-          onClick={() =>
-            mutateStickerItem(item, { scale: Math.min(2.2, Number((item.scale + 0.15).toFixed(2))) })
-          }
-          title="Larger"
-          className="p-1.5 rounded hover:bg-white/15"
-        >
-          <Maximize2 className="w-3.5 h-3.5" />
-        </button>
-        <span className="w-px h-4 bg-white/20 mx-0.5" />
-        <button
-          type="button"
-          onClick={() => mutateStickerItem(item, { zIndex: getMaxZIndex() + 1 })}
-          title="Bring to front"
-          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-        >
-          <ArrowUpToLine className="w-3.5 h-3.5" />
-          Front
-        </button>
-        <button
-          type="button"
-          onClick={() => mutateStickerItem(item, { zIndex: Math.max(1, item.zIndex - 3) })}
-          title="Send backward"
-          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-        >
-          <ArrowDownToLine className="w-3.5 h-3.5" />
-          Back
-        </button>
-        <span className="w-px h-4 bg-white/20 mx-0.5" />
-        <button
-          type="button"
-          onClick={() => setPendingDelete({ type: 'item', item })}
-          title="Delete sticker"
-          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-[#FCA5A5] hover:bg-red-500/25"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-          Delete
-        </button>
+          <span className="text-[11px] font-bold px-1.5 max-w-[140px] truncate text-[#67E8F9]">
+            {itemName}
+          </span>
+          <span className="w-px h-4 bg-white/20 mx-0.5" />
+          <button
+            type="button"
+            onClick={() => mutateStickerItem(item, { rotation: item.rotation - 10 })}
+            title="Rotate left (-10°)"
+            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => mutateStickerItem(item, { rotation: 0 })}
+            title="Reset rotation"
+            className="px-1.5 py-1 rounded text-[11px] era-mono font-bold hover:bg-white/15"
+          >
+            {Math.round(item.rotation)}°
+          </button>
+          <button
+            type="button"
+            onClick={() => mutateStickerItem(item, { rotation: item.rotation + 10 })}
+            title="Rotate right (+10°)"
+            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+          >
+            <RotateCw className="w-3.5 h-3.5" />
+          </button>
+          <span className="w-px h-4 bg-white/20 mx-0.5" />
+          <button
+            type="button"
+            onClick={() =>
+              mutateStickerItem(item, {
+                scale: Math.max(0.55, Number((item.scale - 0.15).toFixed(2))),
+              })
+            }
+            title="Smaller"
+            className="p-1.5 rounded hover:bg-white/15"
+          >
+            <Minimize2 className="w-3.5 h-3.5" />
+          </button>
+          <span className="text-[11px] era-mono font-bold px-0.5">
+            {Math.round(item.scale * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              mutateStickerItem(item, {
+                scale: Math.min(2.4, Number((item.scale + 0.15).toFixed(2))),
+              })
+            }
+            title="Larger"
+            className="p-1.5 rounded hover:bg-white/15"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+          <span className="w-px h-4 bg-white/20 mx-0.5" />
+          <button
+            type="button"
+            onClick={() => setEditingCaptionItemId(captionOpen ? null : item.id)}
+            title="Write or edit caption text on this sticker"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors"
+            style={{
+              backgroundColor: captionOpen ? 'rgba(56, 189, 248, 0.28)' : 'transparent',
+              color: captionOpen || item.caption ? '#7DD3FC' : '#F8FAFC',
+            }}
+          >
+            <Type className="w-3.5 h-3.5" />
+            {item.caption ? 'Edit Text' : 'Add Text'}
+          </button>
+          <span className="w-px h-4 bg-white/20 mx-0.5" />
+          <button
+            type="button"
+            onClick={() => mutateStickerItem(item, { zIndex: getMaxZIndex() + 1 })}
+            title="Bring to front"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+          >
+            <ArrowUpToLine className="w-3.5 h-3.5" />
+            Front
+          </button>
+          <button
+            type="button"
+            onClick={() => mutateStickerItem(item, { zIndex: Math.max(1, item.zIndex - 3) })}
+            title="Send backward"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+          >
+            <ArrowDownToLine className="w-3.5 h-3.5" />
+            Back
+          </button>
+          <span className="w-px h-4 bg-white/20 mx-0.5" />
+          <button
+            type="button"
+            onClick={() => setPendingDelete({ type: 'item', item })}
+            title="Delete sticker"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-[#FCA5A5] hover:bg-red-500/25"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Delete
+          </button>
+        </div>
+
+        {/* Inline Writable Sticker Caption Editor Popover */}
+        {captionOpen && (
+          <div
+            className="w-full max-w-md p-2.5 rounded-xl shadow-2xl flex flex-col gap-2"
+            style={{
+              backgroundColor: 'rgba(15, 23, 42, 0.96)',
+              color: '#F8FAFC',
+              border: '1px solid rgba(56, 189, 248, 0.45)',
+            }}
+          >
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                maxLength={80}
+                autoFocus
+                value={item.caption || ''}
+                onChange={(e) => mutateStickerItem(item, { caption: e.target.value })}
+                placeholder="Write a caption, goal date, or note on this sticker..."
+                className="flex-1 px-2.5 py-1.5 text-xs rounded-lg outline-none"
+                style={{
+                  backgroundColor: 'rgba(255, 255, 255, 0.1)',
+                  color: '#FFFFFF',
+                  border: '1px solid rgba(255, 255, 255, 0.2)',
+                }}
+              />
+              {item.caption && (
+                <button
+                  type="button"
+                  onClick={() => mutateStickerItem(item, { caption: '' })}
+                  title="Clear text"
+                  className="px-2 py-1.5 rounded-lg text-[11px] font-semibold text-[#FCA5A5] hover:bg-white/10"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setEditingCaptionItemId(null)}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold"
+                style={{ backgroundColor: '#38BDF8', color: '#0F172A' }}
+              >
+                Done
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* Font Style Picker */}
+              <div className="flex items-center gap-1">
+                {CAPTION_FONTS.map((f) => {
+                  const active = (item.captionFont || 'handwritten') === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => mutateStickerItem(item, { captionFont: f.id })}
+                      className="px-2 py-0.5 rounded text-[10px] font-semibold"
+                      style={{
+                        fontFamily: f.family,
+                        backgroundColor: active ? '#38BDF8' : 'rgba(255, 255, 255, 0.1)',
+                        color: active ? '#0F172A' : '#E2E8F0',
+                      }}
+                    >
+                      {f.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Ink Color Swatches */}
+              <div className="flex items-center gap-1.5">
+                {CAPTION_COLORS.map((c) => {
+                  const active = (item.captionColor || '#1E293B') === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      title={c.label}
+                      aria-label={`Text color ${c.label}`}
+                      onClick={() => mutateStickerItem(item, { captionColor: c.id })}
+                      className="w-4 h-4 rounded-full transition-transform"
+                      style={{
+                        backgroundColor: c.id,
+                        border: active ? '2px solid #38BDF8' : '1.5px solid rgba(255,255,255,0.55)',
+                        transform: active ? 'scale(1.18)' : 'scale(1)',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -1577,6 +1769,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
         customStickers={canvasState.customStickers}
         cardClass={cardClass}
         onClose={() => setStickerDrawerOpen(false)}
+        onAddSheetSticker={handleAddSheetSticker}
         onAddThemeSticker={handleAddThemeSticker}
         onAddBadge={handleAddBadge}
         onAddEmojiSticker={handleAddEmojiSticker}
@@ -1731,7 +1924,10 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
         <div
           ref={canvasAreaRef}
           onPointerDown={(e) => {
-            if (e.target === e.currentTarget) setSelected(null);
+            if (e.target === e.currentTarget) {
+              setSelected(null);
+              setEditingCaptionItemId(null);
+            }
           }}
           className="relative w-full"
           style={{
@@ -1981,49 +2177,105 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                 )}
 
                 {/* Visual Sticker / Badge Payload */}
-                {item.kind === 'badge' && item.badgeUniverseId && (
-                  <PremiumBadge universeId={item.badgeUniverseId} size={renderedSize} />
-                )}
+                <div
+                  className="relative flex flex-col items-center"
+                  onDoubleClick={(e) => {
+                    if (exportingPdf) return;
+                    e.stopPropagation();
+                    setSelected({ type: 'item', id: item.id });
+                    setEditingCaptionItemId(item.id);
+                  }}
+                >
+                  {item.kind === 'badge' && item.badgeUniverseId && (
+                    <PremiumBadge universeId={item.badgeUniverseId} size={renderedSize} />
+                  )}
 
-                {item.kind === 'theme-sticker' && item.stickerId && (
-                  <DieCutSticker stickerId={item.stickerId} size={renderedSize} />
-                )}
+                  {item.kind === 'sheet-sticker' && item.sheetStickerId && (
+                    <SheetStickerImage stickerId={item.sheetStickerId} size={renderedSize} />
+                  )}
 
-                {item.kind === 'custom-photo' && item.dataUrl && (
-                  <img
-                    src={item.dataUrl}
-                    alt={item.label || 'Custom photo sticker'}
-                    draggable={false}
-                    style={{
-                      width: `${renderedSize}px`,
-                      height: `${renderedSize}px`,
-                      objectFit: 'contain',
-                      filter: 'drop-shadow(0 6px 12px rgba(15, 23, 42, 0.25))',
-                    }}
-                  />
-                )}
+                  {item.kind === 'theme-sticker' && item.stickerId && (
+                    <DieCutSticker stickerId={item.stickerId} size={renderedSize} />
+                  )}
 
-                {item.kind === 'emoji' && item.emoji && (
-                  <div
-                    className="flex items-center justify-center leading-none"
-                    style={{
-                      width: `${renderedSize}px`,
-                      height: `${renderedSize}px`,
-                      fontSize: `${Math.round(renderedSize * 0.62)}px`,
-                      backgroundColor: item.withBacking ? '#FFFFFF' : 'transparent',
-                      borderRadius: item.withBacking ? '9999px' : '0px',
-                      border: item.withBacking ? '3px solid #FFFFFF' : 'none',
-                      boxShadow: item.withBacking
-                        ? '0 6px 14px rgba(15, 23, 42, 0.22)'
-                        : 'none',
-                      filter: item.withBacking
-                        ? 'none'
-                        : 'drop-shadow(0 5px 8px rgba(15, 23, 42, 0.28))',
-                    }}
-                  >
-                    {item.emoji}
-                  </div>
-                )}
+                  {item.kind === 'custom-photo' && item.dataUrl && (
+                    <img
+                      src={item.dataUrl}
+                      alt={item.label || 'Custom photo sticker'}
+                      draggable={false}
+                      style={{
+                        width: `${renderedSize}px`,
+                        height: `${renderedSize}px`,
+                        objectFit: 'contain',
+                        filter: 'drop-shadow(0 6px 12px rgba(15, 23, 42, 0.25))',
+                      }}
+                    />
+                  )}
+
+                  {item.kind === 'emoji' && item.emoji && (
+                    <div
+                      className="flex items-center justify-center leading-none"
+                      style={{
+                        width: `${renderedSize}px`,
+                        height: `${renderedSize}px`,
+                        fontSize: `${Math.round(renderedSize * 0.62)}px`,
+                        backgroundColor: item.withBacking ? '#FFFFFF' : 'transparent',
+                        borderRadius: item.withBacking ? '9999px' : '0px',
+                        border: item.withBacking ? '3px solid #FFFFFF' : 'none',
+                        boxShadow: item.withBacking
+                          ? '0 6px 14px rgba(15, 23, 42, 0.22)'
+                          : 'none',
+                        filter: item.withBacking
+                          ? 'none'
+                          : 'drop-shadow(0 5px 8px rgba(15, 23, 42, 0.28))',
+                      }}
+                    >
+                      {item.emoji}
+                    </div>
+                  )}
+
+                  {/* Writable Polaroid / Note / Ticket Caption Strip (Persisted + Exported in PDF) */}
+                  {(item.caption || (item.writable && !exportingPdf)) && (
+                    <button
+                      type="button"
+                      data-no-drag="true"
+                      data-pdf-hide={item.caption ? undefined : 'true'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelected({ type: 'item', id: item.id });
+                        setEditingCaptionItemId(item.id);
+                      }}
+                      title="Click to write or edit caption"
+                      className={`mt-1 px-2 py-0.5 rounded-md text-center leading-tight max-w-[190px] break-words transition-opacity ${
+                        item.caption
+                          ? 'shadow-sm'
+                          : isSelected
+                            ? 'opacity-95'
+                            : 'opacity-0 group-hover:opacity-90'
+                      }`}
+                      style={{
+                        fontFamily: getCaptionFontFamily(item.captionFont),
+                        fontSize:
+                          (item.captionFont || 'handwritten') === 'handwritten'
+                            ? `${Math.max(13, Math.round(14 * Math.min(1.4, item.scale)))}px`
+                            : `${Math.max(11, Math.round(11.5 * Math.min(1.4, item.scale)))}px`,
+                        fontWeight: 600,
+                        color: item.caption
+                          ? item.captionColor || '#1E293B'
+                          : 'rgba(15, 23, 42, 0.72)',
+                        backgroundColor:
+                          item.caption && item.captionColor === '#FFFFFF'
+                            ? 'rgba(15, 23, 42, 0.72)'
+                            : 'rgba(255, 255, 255, 0.92)',
+                        border: item.caption
+                          ? '1px solid rgba(15, 23, 42, 0.14)'
+                          : '1px dashed rgba(15, 23, 42, 0.35)',
+                      }}
+                    >
+                      {item.caption || 'Write a note...'}
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}

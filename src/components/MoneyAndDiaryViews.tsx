@@ -1,8 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Mic, MicOff, Plus, Search, Trash2, Wallet } from 'lucide-react';
+import { Plus, Search, Trash2, Wallet } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { useDailyData } from '../hooks/useDailyData';
+import { useVoiceNoteRecorder } from '../hooks/useVoiceNoteRecorder';
+import { VoiceNoteControls } from './VoiceNoteControls';
 
 interface ViewStyleProps {
   cardClass: string;
@@ -320,72 +322,41 @@ export const MoneyView: React.FC<ViewStyleProps> = ({ cardClass, buttonClass }) 
 
 // ================= DIARY & VOICE BRAIN DUMP FULL VIEW =================
 
-interface SpeechRecLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
 export const DiaryView: React.FC<ViewStyleProps> = ({ cardClass, buttonClass }) => {
   const { playThemeTapSound, notify } = useTheme();
   const { notes, wellnessLogs, addNote, removeNote } = useDailyData();
 
   const [draft, setDraft] = useState('');
   const [source, setSource] = useState<'text' | 'voice'>('text');
-  const [listening, setListening] = useState(false);
   const [query, setQuery] = useState('');
-  const recRef = useRef<SpeechRecLike | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
-  const toggleVoice = () => {
-    playThemeTapSound();
-    if (listening) {
-      recRef.current?.stop();
-      setListening(false);
-      return;
-    }
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecLike;
-      webkitSpeechRecognition?: new () => SpeechRecLike;
-    };
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      notify(
-        'Voice dictation not supported',
-        'Try Chrome, Edge, or Safari for voice-to-text, or type your entry directly.',
-        'warning'
-      );
-      return;
-    }
-    const rec = new SpeechRec();
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.lang = 'en-US';
-    rec.onresult = (ev) => {
-      let text = '';
-      for (let i = 0; i < ev.results.length; i++) {
-        text += ev.results[i][0]?.transcript || '';
-      }
-      setDraft(text.trim());
+  const voiceRecorder = useVoiceNoteRecorder({
+    lang: 'en-US',
+    getCurrentText: () => draftRef.current,
+    onTextChange: (nextText) => {
+      setDraft(nextText.slice(0, 800));
       setSource('voice');
-    };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
-    recRef.current = rec;
-    setListening(true);
-    try {
-      rec.start();
-    } catch {
-      setListening(false);
-    }
-  };
+    },
+    onSave: async (finalText) => {
+      await addNote(finalText.slice(0, 800), 'voice');
+      setDraft('');
+      setSource('text');
+    },
+    onDiscard: (restoredText) => {
+      if (!restoredText.trim()) setSource('text');
+    },
+    onUnavailable: (title, msg) => notify(title, msg, 'warning'),
+  });
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (voiceRecorder.isActive) {
+      playThemeTapSound();
+      await voiceRecorder.stopAndSave();
+      return;
+    }
     if (!draft.trim()) return;
     playThemeTapSound();
     await addNote(draft.trim(), source);
@@ -420,36 +391,54 @@ export const DiaryView: React.FC<ViewStyleProps> = ({ cardClass, buttonClass }) 
           value={draft}
           onChange={(e) => {
             setDraft(e.target.value);
-            if (!listening && source === 'voice') setSource('text');
+            if (!voiceRecorder.isActive && source === 'voice') setSource('text');
           }}
           placeholder={
-            listening
-              ? 'Listening... speak freely'
-              : 'Write a quick reflection, lecture note, or voice brain dump...'
+            voiceRecorder.isRecording
+              ? 'Recording... pause anytime and resume into this exact same note.'
+              : voiceRecorder.isPaused
+                ? 'Paused — click Resume to keep speaking into this same note.'
+                : 'Write a quick reflection, lecture note, or voice brain dump...'
           }
           className="w-full px-3.5 py-2.5 text-sm outline-none resize-y"
           style={{
             backgroundColor: 'var(--era-surface-alt)',
             color: 'var(--era-text-primary)',
-            border: listening ? '1.5px solid var(--era-danger)' : '1px solid var(--era-border-strong)',
+            border: voiceRecorder.isRecording
+              ? '1.5px solid var(--era-danger)'
+              : voiceRecorder.isPaused
+                ? '1.5px solid #D97706'
+                : '1px solid var(--era-border-strong)',
             borderRadius: 'var(--era-radius-input)',
           }}
         />
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={toggleVoice}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold"
-            style={{
-              backgroundColor: listening ? 'var(--era-danger)' : 'var(--era-surface-alt)',
-              color: listening ? '#FFFFFF' : 'var(--era-text-primary)',
-              borderRadius: 'var(--era-radius-button)',
-              border: '1px solid var(--era-border-strong)',
+          <VoiceNoteControls
+            status={voiceRecorder.status}
+            formattedTime={voiceRecorder.formattedTime}
+            idleLabel="Start Voice Input"
+            stopLabel="Stop & Save"
+            onStart={() => {
+              playThemeTapSound();
+              voiceRecorder.start();
             }}
-          >
-            {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-            {listening ? 'Stop Recording' : 'Start Voice Input'}
-          </button>
+            onPause={() => {
+              playThemeTapSound();
+              voiceRecorder.pause();
+            }}
+            onResume={() => {
+              playThemeTapSound();
+              voiceRecorder.resume();
+            }}
+            onStopAndSave={() => {
+              playThemeTapSound();
+              void voiceRecorder.stopAndSave();
+            }}
+            onDiscard={() => {
+              playThemeTapSound();
+              voiceRecorder.discard();
+            }}
+          />
 
           <button
             type="submit"
