@@ -707,6 +707,7 @@ export interface TactileVisionCardProps {
   showArchived: boolean;
   isDragOver: boolean;
   isExportingPdf?: boolean;
+  freeformMode?: boolean;
   milestoneDraft: string;
   onMilestoneDraftChange: (v: string) => void;
   onImageError: () => void;
@@ -740,6 +741,7 @@ export const TactileVisionCard: React.FC<TactileVisionCardProps> = ({
   showArchived,
   isDragOver,
   isExportingPdf = false,
+  freeformMode = false,
   milestoneDraft,
   onMilestoneDraftChange,
   onImageError,
@@ -1025,22 +1027,29 @@ export const TactileVisionCard: React.FC<TactileVisionCardProps> = ({
     );
   };
 
-  const wrapperProps = {
-    draggable: !showArchived && !isExportingPdf,
-    onDragStart,
-    onDragOver,
-    onDragLeave,
-    onDrop,
-    onDragEnd,
-    className:
-      'group relative break-inside-avoid mb-8 pt-3 transition-all duration-300 ease-out hover:z-20 [transform:rotate(var(--pin-tilt))] hover:[transform:rotate(0deg)_translateY(-5px)] motion-reduce:[transform:none] motion-reduce:hover:[transform:none]',
-    style: {
-      '--pin-tilt': tilt,
-      outline: isDragOver ? '3px dashed #38BDF8' : 'none',
-      outlineOffset: '4px',
-      borderRadius: '10px',
-    } as React.CSSProperties,
-  };
+  const wrapperProps = freeformMode
+    ? {
+        className: 'group relative pt-3 select-none',
+        style: {
+          borderRadius: '10px',
+        } as React.CSSProperties,
+      }
+    : {
+        draggable: !showArchived && !isExportingPdf,
+        onDragStart,
+        onDragOver,
+        onDragLeave,
+        onDrop,
+        onDragEnd,
+        className:
+          'group relative break-inside-avoid mb-8 pt-3 transition-all duration-300 ease-out hover:z-20 [transform:rotate(var(--pin-tilt))] hover:[transform:rotate(0deg)_translateY(-5px)] motion-reduce:[transform:none] motion-reduce:hover:[transform:none]',
+        style: {
+          '--pin-tilt': tilt,
+          outline: isDragOver ? '3px dashed #38BDF8' : 'none',
+          outlineOffset: '4px',
+          borderRadius: '10px',
+        } as React.CSSProperties,
+      };
 
   /* ==========================================================================
      THEME 1: COMIC HEROES (Ref Image 1)

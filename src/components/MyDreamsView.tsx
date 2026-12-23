@@ -1,29 +1,56 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowDownToLine,
+  ArrowUpToLine,
   Calendar,
   ChevronDown,
   Download,
   Eraser,
   ImageOff,
   ImagePlus,
+  LayoutGrid,
   Loader2,
+  Maximize2,
+  Minimize2,
   Pencil,
   Plus,
+  RotateCcw,
+  RotateCw,
   Sparkles,
+  Sticker,
   Trash2,
   X,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { uploadUserImage } from '../services/phase4Service';
+import {
+  computeDefaultDreamLayout,
+  deleteCanvasItemFromFirestore,
+  deleteCustomStickerFromFirestore,
+  deleteDreamLayoutFromFirestore,
+  fetchVisionBoardFromFirestore,
+  loadVisionBoardLocal,
+  saveCanvasItemToFirestore,
+  saveCustomStickerToFirestore,
+  saveDreamLayoutToFirestore,
+  saveVisionBoardLocal,
+  type CanvasStickerItem,
+  type CustomStickerAsset,
+  type DreamCanvasLayout,
+  type VisionBoardCanvasState,
+} from '../services/visionBoardStorage';
 import type { CheckItem, DreamCategory, UniverseId, UserGoal } from '../types';
+import { OFFICIAL_ENAMEL_BADGES, PremiumBadge } from './PremiumBadge';
 import {
   TactileVisionCard,
   VISION_CARD_STYLE_OPTIONS,
   VisionBoardSurface,
   type VisionCardStyle,
 } from './visionBoardThemes';
+import { DieCutSticker, getStickerDef } from './visionBoardStickers';
+import { VisionStickerDrawer } from './VisionStickerDrawer';
 
 interface MyDreamsViewProps {
   cardClass: string;
@@ -31,6 +58,16 @@ interface MyDreamsViewProps {
 }
 
 type PdfPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'all';
+
+type SelectedEntity =
+  | { type: 'dream'; id: string }
+  | { type: 'item'; id: string }
+  | null;
+
+type PendingDeleteTarget =
+  | { type: 'dream'; goal: UserGoal }
+  | { type: 'item'; item: CanvasStickerItem }
+  | null;
 
 const PDF_PERIOD_OPTIONS: Array<{ id: PdfPeriod; label: string; desc: string }> = [
   { id: 'daily', label: 'Daily', desc: 'Today’s focus snapshot' },
@@ -65,7 +102,7 @@ function categoryMeta(cat?: DreamCategory) {
 
 function getIsoWeekInfo(date: Date): { year: number; week: number; start: Date; end: Date } {
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const day = d.getDay(); // 0=Sun..6=Sat
+  const day = d.getDay();
   const diffToMon = (day + 6) % 7;
   const start = new Date(d);
   start.setDate(d.getDate() - diffToMon);
@@ -113,18 +150,11 @@ function getThemePdfBgHex(universeId: UniverseId, fallbackHex: string): string {
   }
 }
 
-/**
- * Replaces modern CSS color functions (oklch, oklab, lab, lch, color-mix) inside a
- * string using a 1x1 canvas pixel probe so html2canvas v1.4 never fails on Tailwind v4 styles.
- */
 function sanitizeCssColorFunctions(
   value: string,
   probeCtx: CanvasRenderingContext2D | null
 ): string {
-  if (
-    !probeCtx ||
-    !/oklch\(|oklab\(|color-mix\(|\blab\(|\blch\(/i.test(value)
-  ) {
+  if (!probeCtx || !/oklch\(|oklab\(|color-mix\(|\blab\(|\blch\(/i.test(value)) {
     return value;
   }
 
@@ -142,7 +172,6 @@ function sanitizeCssColorFunctions(
     const start = match.index;
     out += value.slice(i, start);
 
-    // Find matching closing parenthesis
     let depth = 0;
     let end = start + match[0].length - 1;
     for (let j = end; j < value.length; j++) {
@@ -253,6 +282,13 @@ function buildPdfMeta(
   };
 }
 
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(
+    target.closest('button, input, textarea, select, label, a, form, [data-no-drag="true"]')
+  );
+}
+
 export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonClass }) => {
   const { user, goals, addGoal, editGoal, setGoalProgress, removeGoal } = useAuth();
   const { theme, playThemeTapSound, notify } = useTheme();
@@ -260,43 +296,23 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
   const [categoryFilter, setCategoryFilter] = useState<DreamCategory | 'all'>('all');
   const [showArchived, setShowArchived] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
-  const [draggedId, setDraggedId] = useState<string | null>(null);
-  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [stickerDrawerOpen, setStickerDrawerOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
-  // Optional per-card visual style overrides stored locally (keeps Firestore schema untouched)
-  const styleStorageKey = user ? `my_era_vision_card_styles_v1_${user.uid}` : null;
-  const [cardStyles, setCardStyles] = useState<Record<string, VisionCardStyle>>({});
+  // Freeform Canvas State (synced with Firestore users/{uid}/vision/{id} + instant localStorage cache)
+  const [canvasState, setCanvasState] = useState<VisionBoardCanvasState>({
+    dreamLayouts: {},
+    items: [],
+    customStickers: [],
+  });
+  const canvasStateRef = useRef(canvasState);
+  canvasStateRef.current = canvasState;
 
-  useEffect(() => {
-    if (!styleStorageKey) return;
-    try {
-      const raw = window.localStorage.getItem(styleStorageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, VisionCardStyle>;
-        if (parsed && typeof parsed === 'object') setCardStyles(parsed);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, [styleStorageKey]);
-
-  const persistCardStyle = (goalId: string, style: VisionCardStyle) => {
-    setCardStyles((prev) => {
-      const next = { ...prev };
-      if (style === 'auto') delete next[goalId];
-      else next[goalId] = style;
-      if (styleStorageKey) {
-        try {
-          window.localStorage.setItem(styleStorageKey, JSON.stringify(next));
-        } catch {
-          // ignore quota errors
-        }
-      }
-      return next;
-    });
-  };
+  const [selected, setSelected] = useState<SelectedEntity>(null);
+  const [canvasWidth, setCanvasWidth] = useState(1040);
+  const canvasAreaRef = useRef<HTMLDivElement | null>(null);
+  const boardRef = useRef<HTMLDivElement | null>(null);
 
   // Create form state
   const [title, setTitle] = useState('');
@@ -321,8 +337,8 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
   const [editSaving, setEditSaving] = useState(false);
   const editFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Delete Confirmation Modal state
-  const [confirmDeleteGoal, setConfirmDeleteGoal] = useState<UserGoal | null>(null);
+  // Delete Confirmation Modal state (for dreams, stickers, and badges!)
+  const [pendingDelete, setPendingDelete] = useState<PendingDeleteTarget>(null);
   const [deleting, setDeleting] = useState(false);
 
   // PDF Export dropdown & state
@@ -334,18 +350,77 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     subtitle: string;
   } | null>(null);
   const pdfMenuRef = useRef<HTMLDivElement | null>(null);
-  const boardRef = useRef<HTMLDivElement | null>(null);
 
   // Milestone draft inside expanded card
   const [milestoneDraft, setMilestoneDraft] = useState('');
 
-  // Close dropdown & modals on Escape / outside click
+  // Load freeform board state instantly from localStorage, then merge Firestore users/{uid}/vision
+  useEffect(() => {
+    if (!user) return;
+    const local = loadVisionBoardLocal(user.uid);
+    // Migrate legacy v1 card styles seamlessly if present
+    try {
+      const legacyRaw = window.localStorage.getItem(`my_era_vision_card_styles_v1_${user.uid}`);
+      if (legacyRaw) {
+        const legacyStyles = JSON.parse(legacyRaw) as Record<string, VisionCardStyle>;
+        Object.entries(legacyStyles).forEach(([gId, style], idx) => {
+          if (!local.dreamLayouts[gId]) {
+            local.dreamLayouts[gId] = { ...computeDefaultDreamLayout(idx, 1020), cardStyle: style };
+          } else if (!local.dreamLayouts[gId].cardStyle) {
+            local.dreamLayouts[gId].cardStyle = style;
+          }
+        });
+      }
+    } catch {
+      // ignore
+    }
+    setCanvasState(local);
+
+    let cancelled = false;
+    void fetchVisionBoardFromFirestore(user.uid).then((remote) => {
+      if (cancelled || !remote) return;
+      setCanvasState((prev) => {
+        const merged: VisionBoardCanvasState = {
+          dreamLayouts: { ...prev.dreamLayouts, ...remote.dreamLayouts },
+          items: remote.items.length > 0 ? remote.items : prev.items,
+          customStickers:
+            remote.customStickers.length > 0 ? remote.customStickers : prev.customStickers,
+        };
+        saveVisionBoardLocal(user.uid, merged);
+        return merged;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  // Measure freeform canvas width responsively
+  useEffect(() => {
+    const el = canvasAreaRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      if (el.clientWidth > 0) setCanvasWidth(el.clientWidth);
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
+
+  // Close dropdown/modals on Escape & outside click
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPdfMenuOpen(false);
+        setSelected(null);
         if (!editSaving) setEditingGoal(null);
-        if (!deleting) setConfirmDeleteGoal(null);
+        if (!deleting) setPendingDelete(null);
       }
     };
     const onPointerDown = (e: MouseEvent) => {
@@ -361,6 +436,17 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     };
   }, [editSaving, deleting]);
 
+  const updateCanvasAndCache = useCallback(
+    (updater: (prev: VisionBoardCanvasState) => VisionBoardCanvasState) => {
+      setCanvasState((prev) => {
+        const next = updater(prev);
+        if (user) saveVisionBoardLocal(user.uid, next);
+        return next;
+      });
+    },
+    [user]
+  );
+
   const boardGoals = useMemo(() => {
     return goals
       .filter((g) => (showArchived ? g.status === 'archived' : g.status !== 'archived'))
@@ -375,6 +461,325 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
 
   const displayedGoals = pdfRenderState ? pdfRenderState.goals : boardGoals;
 
+  const getDreamLayout = useCallback(
+    (goalId: string, idx: number): DreamCanvasLayout => {
+      const existing = canvasState.dreamLayouts[goalId];
+      if (existing) return existing;
+      return computeDefaultDreamLayout(idx, canvasWidth);
+    },
+    [canvasState.dreamLayouts, canvasWidth]
+  );
+
+  const getMaxZIndex = useCallback((): number => {
+    let maxZ = 20;
+    Object.values(canvasStateRef.current.dreamLayouts).forEach((l) => {
+      if (l.zIndex > maxZ) maxZ = l.zIndex;
+    });
+    canvasStateRef.current.items.forEach((it) => {
+      if (it.zIndex > maxZ) maxZ = it.zIndex;
+    });
+    return maxZ;
+  }, []);
+
+  // Compute dynamic freeform canvas height so no card or sticker ever gets clipped!
+  const canvasHeight = useMemo(() => {
+    let maxBottom = 660;
+    displayedGoals.forEach((g, idx) => {
+      const l = getDreamLayout(g.id, idx);
+      const cardEstH = expandedId === g.id ? 540 : 410;
+      if (l.y + cardEstH > maxBottom) maxBottom = l.y + cardEstH;
+    });
+    canvasState.items.forEach((it) => {
+      const itemBottom = it.y + Math.round(135 * it.scale) + 60;
+      if (itemBottom > maxBottom) maxBottom = itemBottom;
+    });
+    return Math.max(660, Math.min(3400, maxBottom + 36));
+  }, [displayedGoals, getDreamLayout, expandedId, canvasState.items]);
+
+  /* ==========================================================================
+     FREEFORM POINTER DRAG + SMOOTH ROTATE ENGINE
+     ========================================================================== */
+
+  const startDragDream = (goalId: string, idx: number, e: React.PointerEvent) => {
+    if (exportingPdf || isInteractiveTarget(e.target)) return;
+    e.stopPropagation();
+    setSelected({ type: 'dream', id: goalId });
+
+    const initialLayout = { ...getDreamLayout(goalId, idx) };
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let moved = false;
+    let latestLayout = initialLayout;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      moved = true;
+
+      const maxX = Math.max(20, canvasWidth - 110);
+      const nextX = Math.max(8, Math.min(maxX, initialLayout.x + dx));
+      const nextY = Math.max(10, initialLayout.y + dy);
+
+      latestLayout = { ...latestLayout, x: nextX, y: nextY };
+      updateCanvasAndCache((prev) => ({
+        ...prev,
+        dreamLayouts: {
+          ...prev.dreamLayouts,
+          [goalId]: latestLayout,
+        },
+      }));
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (moved && user) {
+        void saveDreamLayoutToFirestore(user.uid, goalId, latestLayout);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const startRotateDream = (
+    goalId: string,
+    idx: number,
+    el: HTMLElement | null,
+    e: React.PointerEvent
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const initialLayout = { ...getDreamLayout(goalId, idx) };
+    const startAngle = Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI);
+    let latestLayout = initialLayout;
+
+    const onMove = (ev: PointerEvent) => {
+      const curAngle = Math.atan2(ev.clientY - cy, ev.clientX - cx) * (180 / Math.PI);
+      const nextRot = Math.max(-45, Math.min(45, initialLayout.rotation + (curAngle - startAngle)));
+      latestLayout = { ...latestLayout, rotation: Number(nextRot.toFixed(1)) };
+      updateCanvasAndCache((prev) => ({
+        ...prev,
+        dreamLayouts: { ...prev.dreamLayouts, [goalId]: latestLayout },
+      }));
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (user) void saveDreamLayoutToFirestore(user.uid, goalId, latestLayout);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const startDragStickerItem = (item: CanvasStickerItem, e: React.PointerEvent) => {
+    if (exportingPdf || isInteractiveTarget(e.target)) return;
+    e.stopPropagation();
+    setSelected({ type: 'item', id: item.id });
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let moved = false;
+    let latestItem = { ...item };
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      moved = true;
+
+      const maxX = Math.max(20, canvasWidth - 60);
+      const nextX = Math.max(4, Math.min(maxX, item.x + dx));
+      const nextY = Math.max(4, item.y + dy);
+
+      latestItem = { ...latestItem, x: nextX, y: nextY };
+      updateCanvasAndCache((prev) => ({
+        ...prev,
+        items: prev.items.map((it) => (it.id === item.id ? latestItem : it)),
+      }));
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (moved && user) {
+        void saveCanvasItemToFirestore(user.uid, latestItem);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const startRotateStickerItem = (
+    item: CanvasStickerItem,
+    el: HTMLElement | null,
+    e: React.PointerEvent
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const startAngle = Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI);
+    let latestItem = { ...item };
+
+    const onMove = (ev: PointerEvent) => {
+      const curAngle = Math.atan2(ev.clientY - cy, ev.clientX - cx) * (180 / Math.PI);
+      const nextRot = ((item.rotation + (curAngle - startAngle) + 540) % 360) - 180;
+      latestItem = { ...latestItem, rotation: Number(nextRot.toFixed(1)) };
+      updateCanvasAndCache((prev) => ({
+        ...prev,
+        items: prev.items.map((it) => (it.id === item.id ? latestItem : it)),
+      }));
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (user) void saveCanvasItemToFirestore(user.uid, latestItem);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  /* ==========================================================================
+     TOOLBAR CONTROLS: TILT, LAYER, SCALE, TIDY BOARD
+     ========================================================================== */
+
+  const mutateDreamLayout = (
+    goalId: string,
+    idx: number,
+    patch: Partial<DreamCanvasLayout>
+  ) => {
+    playThemeTapSound();
+    const current = getDreamLayout(goalId, idx);
+    const updated: DreamCanvasLayout = { ...current, ...patch };
+    updateCanvasAndCache((prev) => ({
+      ...prev,
+      dreamLayouts: { ...prev.dreamLayouts, [goalId]: updated },
+    }));
+    if (user) void saveDreamLayoutToFirestore(user.uid, goalId, updated);
+  };
+
+  const mutateStickerItem = (item: CanvasStickerItem, patch: Partial<CanvasStickerItem>) => {
+    playThemeTapSound();
+    const updated: CanvasStickerItem = { ...item, ...patch };
+    updateCanvasAndCache((prev) => ({
+      ...prev,
+      items: prev.items.map((it) => (it.id === item.id ? updated : it)),
+    }));
+    if (user) void saveCanvasItemToFirestore(user.uid, updated);
+  };
+
+  const handleTidyBoard = () => {
+    playThemeTapSound();
+    const updatedLayouts: Record<string, DreamCanvasLayout> = { ...canvasState.dreamLayouts };
+    displayedGoals.forEach((g, idx) => {
+      const existingStyle = updatedLayouts[g.id]?.cardStyle;
+      const fresh = computeDefaultDreamLayout(idx, canvasWidth);
+      updatedLayouts[g.id] = existingStyle ? { ...fresh, cardStyle: existingStyle } : fresh;
+      if (user) void saveDreamLayoutToFirestore(user.uid, g.id, updatedLayouts[g.id]);
+    });
+    updateCanvasAndCache((prev) => ({ ...prev, dreamLayouts: updatedLayouts }));
+    notify('Board neatly arranged', 'Drag any card or sticker anywhere freely.', 'info');
+  };
+
+  /* ==========================================================================
+     STICKER, BADGE, EMOJI & CUSTOM PHOTO STICKER ACTIONS
+     ========================================================================== */
+
+  const dropCanvasItem = (partial: Omit<CanvasStickerItem, 'id' | 'x' | 'y' | 'rotation' | 'zIndex' | 'scale'> & { scale?: number }) => {
+    playThemeTapSound();
+    const offset = (canvasStateRef.current.items.length % 7) * 26;
+    const centerX = Math.max(36, Math.min(canvasWidth - 150, Math.round(canvasWidth * 0.42) + offset - 70));
+    const dropY = 48 + (canvasStateRef.current.items.length % 5) * 34;
+    const tilts = [-6, 5, -3, 7, -4, 3];
+    const newItem: CanvasStickerItem = {
+      id: `vitem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      x: centerX,
+      y: dropY,
+      rotation: tilts[canvasStateRef.current.items.length % tilts.length],
+      zIndex: getMaxZIndex() + 1,
+      scale: partial.scale ?? 1,
+      ...partial,
+    };
+
+    updateCanvasAndCache((prev) => ({
+      ...prev,
+      items: [...prev.items, newItem],
+    }));
+    setSelected({ type: 'item', id: newItem.id });
+    if (user) void saveCanvasItemToFirestore(user.uid, newItem);
+  };
+
+  const handleAddThemeSticker = (stickerId: string, themeId: UniverseId) => {
+    dropCanvasItem({ kind: 'theme-sticker', stickerId, themeId, scale: 1 });
+    const def = getStickerDef(stickerId);
+    notify('Sticker pinned to board', def?.label || 'Drag or rotate it anywhere!', 'success');
+  };
+
+  const handleAddBadge = (badgeUniverseId: UniverseId) => {
+    dropCanvasItem({ kind: 'badge', badgeUniverseId, scale: 1 });
+    const meta = OFFICIAL_ENAMEL_BADGES.find((b) => b.universeId === badgeUniverseId);
+    notify('Enamel badge pinned', meta?.title || 'Achievement Badge', 'success');
+  };
+
+  const handleAddEmojiSticker = (emoji: string, withBacking: boolean) => {
+    dropCanvasItem({ kind: 'emoji', emoji, withBacking, scale: 1 });
+    notify('Emoji sticker added', emoji, 'success');
+  };
+
+  const handleCreateCustomSticker = (asset: CustomStickerAsset) => {
+    updateCanvasAndCache((prev) => ({
+      ...prev,
+      customStickers: [asset, ...prev.customStickers].slice(0, 40),
+    }));
+    if (user) void saveCustomStickerToFirestore(user.uid, asset);
+    dropCanvasItem({
+      kind: 'custom-photo',
+      customStickerId: asset.id,
+      dataUrl: asset.dataUrl,
+      label: asset.label,
+      scale: 1.05,
+    });
+    notify('Custom photo sticker created', 'Pinned on your board & saved to My Stickers!', 'success');
+  };
+
+  const handleReuseCustomSticker = (asset: CustomStickerAsset) => {
+    dropCanvasItem({
+      kind: 'custom-photo',
+      customStickerId: asset.id,
+      dataUrl: asset.dataUrl,
+      label: asset.label,
+      scale: 1.05,
+    });
+    notify('Custom sticker dropped', asset.label, 'success');
+  };
+
+  const handleDeleteCustomSticker = (assetId: string) => {
+    playThemeTapSound();
+    updateCanvasAndCache((prev) => ({
+      ...prev,
+      customStickers: prev.customStickers.filter((c) => c.id !== assetId),
+    }));
+    if (user) void deleteCustomStickerFromFirestore(user.uid, assetId);
+    notify('Removed from My Stickers', undefined, 'info');
+  };
+
+  /* ==========================================================================
+     DREAM CRUD & EDIT / DELETE HANDLERS
+     ========================================================================== */
+
   const openEditModal = (goal: UserGoal) => {
     playThemeTapSound();
     setEditingGoal(goal);
@@ -384,7 +789,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     setEditNotes(goal.notes || '');
     setEditProgress(goal.progress ?? 0);
     setEditImageUrl(goal.imageUrl || '');
-    setEditCardStyle(cardStyles[goal.id] || 'auto');
+    setEditCardStyle(canvasState.dreamLayouts[goal.id]?.cardStyle || 'auto');
   };
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -456,7 +861,11 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
         imageUrl: editImageUrl,
       });
 
-      persistCardStyle(editingGoal.id, editCardStyle);
+      const dreamIdx = Math.max(
+        0,
+        displayedGoals.findIndex((g) => g.id === editingGoal.id)
+      );
+      mutateDreamLayout(editingGoal.id, dreamIdx, { cardStyle: editCardStyle });
       if (editImageUrl) {
         setBrokenImages((prev) => ({ ...prev, [editingGoal.id]: false }));
       }
@@ -474,20 +883,37 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
   };
 
   const handleConfirmDelete = async () => {
-    if (!confirmDeleteGoal || deleting) return;
+    if (!pendingDelete || deleting) return;
     playThemeTapSound();
     setDeleting(true);
     try {
-      const deletedId = confirmDeleteGoal.id;
-      const deletedTitle = confirmDeleteGoal.title;
-      await removeGoal(deletedId);
-      persistCardStyle(deletedId, 'auto');
-      if (expandedId === deletedId) setExpandedId(null);
-      notify('Removed from vision board', deletedTitle, 'info');
-      setConfirmDeleteGoal(null);
+      if (pendingDelete.type === 'dream') {
+        const deletedId = pendingDelete.goal.id;
+        const deletedTitle = pendingDelete.goal.title;
+        await removeGoal(deletedId);
+        updateCanvasAndCache((prev) => {
+          const nextLayouts = { ...prev.dreamLayouts };
+          delete nextLayouts[deletedId];
+          return { ...prev, dreamLayouts: nextLayouts };
+        });
+        if (user) void deleteDreamLayoutFromFirestore(user.uid, deletedId);
+        if (expandedId === deletedId) setExpandedId(null);
+        if (selected?.type === 'dream' && selected.id === deletedId) setSelected(null);
+        notify('Removed from vision board', deletedTitle, 'info');
+      } else {
+        const itemId = pendingDelete.item.id;
+        updateCanvasAndCache((prev) => ({
+          ...prev,
+          items: prev.items.filter((it) => it.id !== itemId),
+        }));
+        if (user) void deleteCanvasItemFromFirestore(user.uid, itemId);
+        if (selected?.type === 'item' && selected.id === itemId) setSelected(null);
+        notify('Sticker removed from board', undefined, 'info');
+      }
+      setPendingDelete(null);
     } catch (err) {
       notify(
-        'Could not delete dream',
+        'Could not delete item',
         err instanceof Error ? err.message : 'Please try again.',
         'danger'
       );
@@ -535,29 +961,6 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     }
   };
 
-  const reorderGoals = async (sourceId: string, targetId: string) => {
-    if (sourceId === targetId || showArchived) return;
-    const list = [...boardGoals];
-    const fromIdx = list.findIndex((g) => g.id === sourceId);
-    const toIdx = list.findIndex((g) => g.id === targetId);
-    if (fromIdx < 0 || toIdx < 0) return;
-    const [moved] = list.splice(fromIdx, 1);
-    list.splice(toIdx, 0, moved);
-    playThemeTapSound();
-    await Promise.all(
-      list.map((g, idx) =>
-        g.boardOrder !== idx ? editGoal(g.id, { boardOrder: idx }) : Promise.resolve()
-      )
-    );
-  };
-
-  const moveRelative = async (goalId: string, dir: -1 | 1) => {
-    const idx = boardGoals.findIndex((g) => g.id === goalId);
-    const targetIdx = idx + dir;
-    if (idx < 0 || targetIdx < 0 || targetIdx >= boardGoals.length) return;
-    await reorderGoals(goalId, boardGoals[targetIdx].id);
-  };
-
   const handleAddMilestone = async (goal: UserGoal, e: React.FormEvent) => {
     e.preventDefault();
     if (!milestoneDraft.trim() || goal.status === 'archived') return;
@@ -597,16 +1000,21 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     await editGoal(goal.id, { milestones: nextMilestones });
   };
 
+  /* ==========================================================================
+     LANDSCAPE A4 PDF EXPORT (FREEFORM BOARD + STICKERS + BADGES)
+     ========================================================================== */
+
   const handleExportPdf = async (period: PdfPeriod) => {
     if (exportingPdf) return;
     setPdfMenuOpen(false);
 
-    if (boardGoals.length === 0) {
-      notify('Add at least one dream first', 'Pin a dream before exporting your board to PDF.', 'info');
+    if (boardGoals.length === 0 && canvasState.items.length === 0) {
+      notify('Add a dream or sticker first', 'Pin something onto your board before exporting PDF.', 'info');
       return;
     }
 
     playThemeTapSound();
+    setSelected(null);
     setExportingPdf(true);
     const activeCatLabel =
       categoryFilter === 'all' ? null : categoryMeta(categoryFilter).label;
@@ -618,11 +1026,10 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     });
 
     try {
-      // Wait for React to paint the printable board header & straightened cards
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
       );
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 140));
 
       const targetEl = boardRef.current;
       if (!targetEl) throw new Error('Vision board canvas is not ready.');
@@ -633,6 +1040,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
       ]);
 
       const bgHex = getThemePdfBgHex(theme.id, theme.palette.surfaceAlt);
+      const captureW = Math.max(targetEl.offsetWidth, 1080);
 
       const canvas = await html2canvas(targetEl, {
         scale: 2,
@@ -640,24 +1048,15 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
         allowTaint: true,
         backgroundColor: bgHex,
         logging: false,
-        windowWidth: Math.max(window.innerWidth, 1240),
+        windowWidth: Math.max(window.innerWidth, captureW + 60),
         onclone: (clonedDoc, clonedEl) => {
-          // Force a wide, balanced editorial 3-column landscape board even if triggered on mobile
-          clonedEl.style.width = '1180px';
-          clonedEl.style.maxWidth = '1180px';
+          clonedEl.style.width = `${captureW}px`;
+          clonedEl.style.maxWidth = `${captureW}px`;
 
-          const gridEl = clonedEl.querySelector<HTMLElement>('[data-pdf-grid="true"]');
-          if (gridEl) {
-            gridEl.style.columnCount = '3';
-            gridEl.style.columnGap = '24px';
-          }
-
-          // Hide interactive hover controls cleanly
           clonedEl.querySelectorAll<HTMLElement>('[data-pdf-hide="true"]').forEach((el) => {
             el.style.display = 'none';
           });
 
-          // Sanitize Tailwind v4 oklch()/color-mix() computed styles so html2canvas never throws
           const probeCanvas = document.createElement('canvas');
           probeCanvas.width = 1;
           probeCanvas.height = 1;
@@ -704,16 +1103,14 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
         format: 'a4',
       });
 
-      const pageW = pdf.internal.pageSize.getWidth(); // 297mm
-      const pageH = pdf.internal.pageSize.getHeight(); // 210mm
+      const pageW = pdf.internal.pageSize.getWidth();
+      const pageH = pdf.internal.pageSize.getHeight();
       const margin = 7;
       const printableW = pageW - margin * 2;
       const printableH = pageH - margin * 2;
-
       const imgW = canvas.width;
       const imgH = canvas.height;
 
-      // Paint full page backdrop in theme color so landscape edges look seamless
       const paintPageBackdrop = () => {
         pdf.setFillColor(bgHex);
         pdf.rect(0, 0, pageW, pageH, 'F');
@@ -722,13 +1119,11 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
       const scaledFullH = (imgH * printableW) / imgW;
 
       if (scaledFullH <= printableH) {
-        // Fits cleanly on a single crisp landscape A4 poster page
         paintPageBackdrop();
         const imgData = canvas.toDataURL('image/png', 0.98);
         const yOffset = margin + (printableH - scaledFullH) / 2;
         pdf.addImage(imgData, 'PNG', margin, yOffset, printableW, scaledFullH, undefined, 'FAST');
       } else {
-        // Multi-page landscape slicing when user has a large board
         const pxPerMm = imgW / printableW;
         const slicePxH = Math.floor(printableH * pxPerMm);
         let offsetY = 0;
@@ -771,21 +1166,273 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     }
   };
 
+  /* ==========================================================================
+     FLOATING SELECTION CONTEXT TOOLBAR (ROTATE, LAYER, SCALE, EDIT, DELETE)
+     ========================================================================== */
+
+  const renderFloatingToolbar = () => {
+    if (!selected || exportingPdf) return null;
+
+    if (selected.type === 'dream') {
+      const idx = displayedGoals.findIndex((g) => g.id === selected.id);
+      const goal = idx >= 0 ? displayedGoals[idx] : null;
+      if (!goal) return null;
+      const layout = getDreamLayout(goal.id, idx);
+
+      return (
+        <div
+          data-pdf-hide="true"
+          data-no-drag="true"
+          className="sticky top-2 z-50 mx-auto mb-3 w-fit max-w-full flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-xl shadow-xl"
+          style={{
+            backgroundColor: 'rgba(15, 23, 42, 0.94)',
+            color: '#F8FAFC',
+            border: '1px solid rgba(255, 255, 255, 0.2)',
+          }}
+        >
+          <span className="text-[11px] font-bold px-1.5 max-w-[140px] truncate text-[#FDE68A]">
+            {goal.title}
+          </span>
+          <span className="w-px h-4 bg-white/20 mx-0.5" />
+          <button
+            type="button"
+            onClick={() =>
+              mutateDreamLayout(goal.id, idx, {
+                rotation: Math.max(-45, Number((layout.rotation - 5).toFixed(1))),
+              })
+            }
+            title="Tilt left (-5°)"
+            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            -5°
+          </button>
+          <button
+            type="button"
+            onClick={() => mutateDreamLayout(goal.id, idx, { rotation: 0 })}
+            title="Reset tilt to 0°"
+            className="px-1.5 py-1 rounded text-[11px] era-mono font-bold hover:bg-white/15"
+          >
+            {Math.round(layout.rotation)}°
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              mutateDreamLayout(goal.id, idx, {
+                rotation: Math.min(45, Number((layout.rotation + 5).toFixed(1))),
+              })
+            }
+            title="Tilt right (+5°)"
+            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+          >
+            <RotateCw className="w-3.5 h-3.5" />
+            +5°
+          </button>
+          <span className="w-px h-4 bg-white/20 mx-0.5" />
+          <button
+            type="button"
+            onClick={() => mutateDreamLayout(goal.id, idx, { zIndex: getMaxZIndex() + 1 })}
+            title="Bring to front"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+          >
+            <ArrowUpToLine className="w-3.5 h-3.5" />
+            Front
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              mutateDreamLayout(goal.id, idx, { zIndex: Math.max(1, layout.zIndex - 3) })
+            }
+            title="Send backward"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+          >
+            <ArrowDownToLine className="w-3.5 h-3.5" />
+            Back
+          </button>
+          <span className="w-px h-4 bg-white/20 mx-0.5" />
+          <button
+            type="button"
+            onClick={() => openEditModal(goal)}
+            title="Edit dream"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            Edit
+          </button>
+          <button
+            type="button"
+            onClick={() => setPendingDelete({ type: 'dream', goal })}
+            title="Delete dream"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-[#FCA5A5] hover:bg-red-500/25"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Delete
+          </button>
+        </div>
+      );
+    }
+
+    const item = canvasState.items.find((it) => it.id === selected.id);
+    if (!item) return null;
+
+    const itemName =
+      item.kind === 'badge'
+        ? OFFICIAL_ENAMEL_BADGES.find((b) => b.universeId === item.badgeUniverseId)?.title || 'Badge'
+        : item.kind === 'theme-sticker'
+          ? getStickerDef(item.stickerId)?.label || 'Sticker'
+          : item.kind === 'emoji'
+            ? `${item.emoji} Sticker`
+            : item.label || 'Photo Sticker';
+
+    return (
+      <div
+        data-pdf-hide="true"
+        data-no-drag="true"
+        className="sticky top-2 z-50 mx-auto mb-3 w-fit max-w-full flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-xl shadow-xl"
+        style={{
+          backgroundColor: 'rgba(15, 23, 42, 0.94)',
+          color: '#F8FAFC',
+          border: '1px solid rgba(255, 255, 255, 0.2)',
+        }}
+      >
+        <span className="text-[11px] font-bold px-1.5 max-w-[140px] truncate text-[#67E8F9]">
+          {itemName}
+        </span>
+        <span className="w-px h-4 bg-white/20 mx-0.5" />
+        <button
+          type="button"
+          onClick={() => mutateStickerItem(item, { rotation: item.rotation - 10 })}
+          title="Rotate left (-10°)"
+          className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => mutateStickerItem(item, { rotation: 0 })}
+          title="Reset rotation"
+          className="px-1.5 py-1 rounded text-[11px] era-mono font-bold hover:bg-white/15"
+        >
+          {Math.round(item.rotation)}°
+        </button>
+        <button
+          type="button"
+          onClick={() => mutateStickerItem(item, { rotation: item.rotation + 10 })}
+          title="Rotate right (+10°)"
+          className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+        >
+          <RotateCw className="w-3.5 h-3.5" />
+        </button>
+        <span className="w-px h-4 bg-white/20 mx-0.5" />
+        <button
+          type="button"
+          onClick={() =>
+            mutateStickerItem(item, { scale: Math.max(0.55, Number((item.scale - 0.15).toFixed(2))) })
+          }
+          title="Smaller"
+          className="p-1.5 rounded hover:bg-white/15"
+        >
+          <Minimize2 className="w-3.5 h-3.5" />
+        </button>
+        <span className="text-[11px] era-mono font-bold px-0.5">{Math.round(item.scale * 100)}%</span>
+        <button
+          type="button"
+          onClick={() =>
+            mutateStickerItem(item, { scale: Math.min(2.2, Number((item.scale + 0.15).toFixed(2))) })
+          }
+          title="Larger"
+          className="p-1.5 rounded hover:bg-white/15"
+        >
+          <Maximize2 className="w-3.5 h-3.5" />
+        </button>
+        <span className="w-px h-4 bg-white/20 mx-0.5" />
+        <button
+          type="button"
+          onClick={() => mutateStickerItem(item, { zIndex: getMaxZIndex() + 1 })}
+          title="Bring to front"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+        >
+          <ArrowUpToLine className="w-3.5 h-3.5" />
+          Front
+        </button>
+        <button
+          type="button"
+          onClick={() => mutateStickerItem(item, { zIndex: Math.max(1, item.zIndex - 3) })}
+          title="Send backward"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+        >
+          <ArrowDownToLine className="w-3.5 h-3.5" />
+          Back
+        </button>
+        <span className="w-px h-4 bg-white/20 mx-0.5" />
+        <button
+          type="button"
+          onClick={() => setPendingDelete({ type: 'item', item })}
+          title="Delete sticker"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-[#FCA5A5] hover:bg-red-500/25"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+          Delete
+        </button>
+      </div>
+    );
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold era-display">
             MY DREAMS · Vision Board
           </h1>
           <p className="text-sm mt-1" style={{ color: 'var(--era-text-secondary)' }}>
-            Drag and arrange your {theme.vocabulary.goals.toLowerCase()}, attach vision imagery,
-            and break big ambitions into milestones.
+            Drag, tilt, and layer your {theme.vocabulary.goals.toLowerCase()}, drop theme stickers &amp;
+            enamel badges, or turn any photo into a die-cut sticker.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Collapsible Stickers & Badges Drawer Toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              playThemeTapSound();
+              setStickerDrawerOpen((v) => !v);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold whitespace-nowrap"
+            style={{
+              backgroundColor: stickerDrawerOpen ? 'var(--era-accent-soft)' : 'var(--era-surface)',
+              color: stickerDrawerOpen ? 'var(--era-accent)' : 'var(--era-text-primary)',
+              border: stickerDrawerOpen
+                ? '1.5px solid var(--era-accent)'
+                : '1px solid var(--era-border-strong)',
+              borderRadius: 'var(--era-radius-button)',
+            }}
+          >
+            <Sticker className="w-3.5 h-3.5" />
+            Stickers &amp; Badges
+          </button>
+
+          {/* Tidy Board Utility */}
+          {displayedGoals.length > 0 && (
+            <button
+              type="button"
+              onClick={handleTidyBoard}
+              title="Arrange cards neatly into a staggered layout"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold whitespace-nowrap"
+              style={{
+                backgroundColor: 'var(--era-surface)',
+                color: 'var(--era-text-secondary)',
+                border: '1px solid var(--era-border-strong)',
+                borderRadius: 'var(--era-radius-button)',
+              }}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              Tidy
+            </button>
+          )}
+
           {/* Download PDF Dropdown */}
           <div ref={pdfMenuRef} className="relative">
             <button
@@ -819,7 +1466,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
             {pdfMenuOpen && !exportingPdf && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-56 py-1.5 z-40 shadow-xl"
+                className="absolute right-0 mt-1.5 w-56 py-1.5 z-50 shadow-xl"
                 style={{
                   backgroundColor: 'var(--era-surface)',
                   border: '1px solid var(--era-border-strong)',
@@ -842,9 +1489,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                     role="menuitem"
                     onClick={() => void handleExportPdf(opt.id)}
                     className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors hover:opacity-90"
-                    style={{
-                      color: 'var(--era-text-primary)',
-                    }}
+                    style={{ color: 'var(--era-text-primary)' }}
                     onMouseEnter={(e) => {
                       e.currentTarget.style.backgroundColor = 'var(--era-surface-alt)';
                     }}
@@ -924,6 +1569,21 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
           );
         })}
       </div>
+
+      {/* Collapsible Stickers & Badges Drawer */}
+      <VisionStickerDrawer
+        open={stickerDrawerOpen}
+        activeUniverseId={theme.id}
+        customStickers={canvasState.customStickers}
+        cardClass={cardClass}
+        onClose={() => setStickerDrawerOpen(false)}
+        onAddThemeSticker={handleAddThemeSticker}
+        onAddBadge={handleAddBadge}
+        onAddEmojiSticker={handleAddEmojiSticker}
+        onCreateCustomSticker={handleCreateCustomSticker}
+        onReuseCustomSticker={handleReuseCustomSticker}
+        onDeleteCustomSticker={handleDeleteCustomSticker}
+      />
 
       {/* Create Dream Form */}
       {composerOpen && (
@@ -1048,56 +1708,151 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
         </form>
       )}
 
-      {/* Theme-Adaptive Tactile Vision Board Canvas */}
-      {displayedGoals.length === 0 ? (
-        <VisionBoardSurface universeId={theme.id} boardRef={boardRef}>
-          <div
-            className={`p-10 text-center space-y-2 max-w-lg mx-auto my-6 ${cardClass}`}
-            style={{
-              backgroundColor: 'var(--era-surface)',
-              border: '1px solid var(--era-border-strong)',
-              borderRadius: 'var(--era-radius-card)',
-            }}
-          >
-            <Sparkles className="w-6 h-6 mx-auto opacity-60" />
-            <p className="text-base font-bold era-display">
-              {showArchived ? 'No archived dreams' : theme.vocabulary.emptyGoalsTitle}
-            </p>
-            <p className="text-xs max-w-md mx-auto" style={{ color: 'var(--era-text-muted)' }}>
-              {showArchived
-                ? 'Dreams you archive will rest quietly here.'
-                : 'Pin your short-term wins, long-term ambitions, career goals, or travel bucket list items onto your vision board.'}
-            </p>
-          </div>
-        </VisionBoardSurface>
-      ) : (
-        <VisionBoardSurface
-          universeId={theme.id}
-          boardRef={boardRef}
-          isExportingPdf={Boolean(pdfRenderState)}
-          pdfHeader={
-            pdfRenderState
-              ? {
-                  title: pdfRenderState.title,
-                  subtitle: pdfRenderState.subtitle,
-                  themeName: theme.name,
-                  motto: theme.tagline || 'Every Moment. Every Goal. Every Version of You.',
-                }
-              : undefined
-          }
-        >
-          <div
-            data-pdf-grid="true"
-            className="columns-1 md:columns-2 xl:columns-3 gap-6"
-          >
-            {displayedGoals.map((goal, idx) => {
-              const cat = categoryMeta(goal.category);
-              const isExpanded = expandedId === goal.id;
-              const hasValidImage = Boolean(goal.imageUrl) && !brokenImages[goal.id];
+      {/* ====================================================================
+          FREEFORM INTERACTIVE PINBOARD CANVAS (ALL 10 THEMES)
+          ==================================================================== */}
+      <VisionBoardSurface
+        universeId={theme.id}
+        boardRef={boardRef}
+        isExportingPdf={Boolean(pdfRenderState)}
+        pdfHeader={
+          pdfRenderState
+            ? {
+                title: pdfRenderState.title,
+                subtitle: pdfRenderState.subtitle,
+                themeName: theme.name,
+                motto: theme.tagline || 'Every Moment. Every Goal. Every Version of You.',
+              }
+            : undefined
+        }
+      >
+        {renderFloatingToolbar()}
 
-              return (
+        <div
+          ref={canvasAreaRef}
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) setSelected(null);
+          }}
+          className="relative w-full"
+          style={{
+            minHeight: `${canvasHeight}px`,
+            height: `${canvasHeight}px`,
+          }}
+        >
+          {/* Empty Prompt (still allows dropping stickers/badges onto the canvas!) */}
+          {displayedGoals.length === 0 && canvasState.items.length === 0 && (
+            <div
+              className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 p-8 text-center space-y-3 w-[90%] max-w-md ${cardClass}`}
+              style={{
+                backgroundColor: 'var(--era-surface)',
+                border: '1px solid var(--era-border-strong)',
+                borderRadius: 'var(--era-radius-card)',
+              }}
+            >
+              <Sparkles className="w-6 h-6 mx-auto opacity-65" />
+              <p className="text-base font-bold era-display">
+                {showArchived ? 'No archived dreams' : theme.vocabulary.emptyGoalsTitle}
+              </p>
+              <p className="text-xs" style={{ color: 'var(--era-text-muted)' }}>
+                {showArchived
+                  ? 'Dreams you archive will rest quietly here.'
+                  : 'Pin a dream card or open Stickers & Badges to start crafting your freeform vision board.'}
+              </p>
+              {!showArchived && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setComposerOpen(true)}
+                    className="px-3.5 py-1.5 text-xs font-bold"
+                    style={{
+                      backgroundColor: 'var(--era-accent)',
+                      color: 'var(--era-accent-text)',
+                      borderRadius: 'var(--era-radius-button)',
+                    }}
+                  >
+                    + Pin Dream
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStickerDrawerOpen(true)}
+                    className="px-3.5 py-1.5 text-xs font-bold"
+                    style={{
+                      backgroundColor: 'var(--era-surface-alt)',
+                      color: 'var(--era-text-primary)',
+                      border: '1px solid var(--era-border-strong)',
+                      borderRadius: 'var(--era-radius-button)',
+                    }}
+                  >
+                    Open Stickers &amp; Badges
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Freeform Dream Cards */}
+          {displayedGoals.map((goal, idx) => {
+            const cat = categoryMeta(goal.category);
+            const isExpanded = expandedId === goal.id;
+            const hasValidImage = Boolean(goal.imageUrl) && !brokenImages[goal.id];
+            const layout = getDreamLayout(goal.id, idx);
+            const isSelected = !exportingPdf && selected?.type === 'dream' && selected.id === goal.id;
+            const cardWidthPx = canvasWidth < 520 ? Math.min(290, canvasWidth - 36) : 292;
+
+            return (
+              <div
+                key={goal.id}
+                onPointerDown={(e) => startDragDream(goal.id, idx, e)}
+                className="absolute cursor-grab active:cursor-grabbing"
+                style={{
+                  left: `${layout.x}px`,
+                  top: `${layout.y}px`,
+                  width: `${cardWidthPx}px`,
+                  zIndex: isSelected ? Math.max(layout.zIndex, 45) : layout.zIndex,
+                  transform: `rotate(${layout.rotation}deg)`,
+                  transformOrigin: 'center center',
+                  touchAction: 'none',
+                }}
+              >
+                {/* Selection Frame & Drag Rotate Knob */}
+                {isSelected && (
+                  <>
+                    <div
+                      data-pdf-hide="true"
+                      className="pointer-events-none absolute -inset-1.5 rounded-xl border-2 border-dashed border-[#38BDF8]"
+                    />
+                    <div
+                      data-pdf-hide="true"
+                      className="absolute -top-9 left-1/2 -translate-x-1/2 flex flex-col items-center z-50"
+                    >
+                      <button
+                        type="button"
+                        data-no-drag="true"
+                        aria-label="Drag to rotate card"
+                        title="Drag to rotate"
+                        onPointerDown={(e) =>
+                          startRotateDream(
+                            goal.id,
+                            idx,
+                            e.currentTarget.parentElement?.parentElement || null,
+                            e
+                          )
+                        }
+                        className="w-6 h-6 rounded-full flex items-center justify-center shadow-md cursor-ew-resize"
+                        style={{
+                          backgroundColor: '#0F172A',
+                          color: '#38BDF8',
+                          border: '2px solid #38BDF8',
+                        }}
+                      >
+                        <RotateCw className="w-3 h-3" />
+                      </button>
+                      <span className="w-0.5 h-3 bg-[#38BDF8]" />
+                    </div>
+                  </>
+                )}
+
                 <TactileVisionCard
-                  key={goal.id}
                   goal={goal}
                   idx={idx}
                   totalCount={displayedGoals.length}
@@ -1105,40 +1860,26 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                   categoryLabel={cat.label}
                   cardClass={cardClass}
                   hasValidImage={hasValidImage}
-                  styleOverride={cardStyles[goal.id]}
+                  styleOverride={layout.cardStyle}
                   isExpanded={isExpanded}
                   showArchived={showArchived}
-                  isDragOver={dragOverId === goal.id}
+                  isDragOver={false}
                   isExportingPdf={Boolean(pdfRenderState)}
+                  freeformMode
                   milestoneDraft={milestoneDraft}
                   onMilestoneDraftChange={setMilestoneDraft}
                   onImageError={() =>
                     setBrokenImages((prev) => ({ ...prev, [goal.id]: true }))
                   }
-                  onDragStart={(e) => {
-                    setDraggedId(goal.id);
-                    e.dataTransfer.setData('text/plain', goal.id);
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    if (draggedId && draggedId !== goal.id) setDragOverId(goal.id);
-                  }}
-                  onDragLeave={() => setDragOverId(null)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDragOverId(null);
-                    const src = e.dataTransfer.getData('text/plain') || draggedId;
-                    if (src) void reorderGoals(src, goal.id);
-                    setDraggedId(null);
-                  }}
-                  onDragEnd={() => {
-                    setDraggedId(null);
-                    setDragOverId(null);
-                  }}
+                  onDragStart={() => {}}
+                  onDragOver={() => {}}
+                  onDragLeave={() => {}}
+                  onDrop={() => {}}
+                  onDragEnd={() => {}}
                   onEdit={() => openEditModal(goal)}
                   onRequestDelete={() => {
                     playThemeTapSound();
-                    setConfirmDeleteGoal(goal);
+                    setPendingDelete({ type: 'dream', goal });
                   }}
                   onBumpProgress={() => {
                     playThemeTapSound();
@@ -1150,21 +1891,147 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                     );
                   }}
                   onToggleExpand={() => setExpandedId(isExpanded ? null : goal.id)}
-                  onMoveRelative={(dir) => void moveRelative(goal.id, dir)}
+                  onMoveRelative={() => {}}
                   onArchive={() => void setGoalProgress(goal.id, goal.progress, 'archived')}
                   onAddMilestone={(e) => void handleAddMilestone(goal, e)}
                   onToggleMilestone={(mId) => void handleToggleMilestone(goal, mId)}
                   onRemoveMilestone={(mId) => void handleRemoveMilestone(goal, mId)}
                   onQuickReplacePhoto={(file) => void handleCardImageReplace(goal, file)}
                 />
-              );
-            })}
-          </div>
-        </VisionBoardSurface>
-      )}
+              </div>
+            );
+          })}
+
+          {/* Freeform Placed Stickers, Emoji Stickers, Custom Photo Stickers & Enamel Badges */}
+          {canvasState.items.map((item) => {
+            const isSelected = !exportingPdf && selected?.type === 'item' && selected.id === item.id;
+            const basePx = item.kind === 'badge' ? 116 : item.kind === 'custom-photo' ? 116 : 92;
+            const renderedSize = Math.round(basePx * item.scale);
+
+            return (
+              <div
+                key={item.id}
+                onPointerDown={(e) => startDragStickerItem(item, e)}
+                className="absolute cursor-grab active:cursor-grabbing select-none group"
+                style={{
+                  left: `${item.x}px`,
+                  top: `${item.y}px`,
+                  zIndex: isSelected ? Math.max(item.zIndex, 48) : item.zIndex,
+                  transform: `rotate(${item.rotation}deg)`,
+                  transformOrigin: 'center center',
+                  touchAction: 'none',
+                }}
+              >
+                {/* Selection Outline + Drag Rotate Knob */}
+                {isSelected && (
+                  <>
+                    <div
+                      data-pdf-hide="true"
+                      className="pointer-events-none absolute -inset-2 rounded-xl border-2 border-dashed border-[#38BDF8]"
+                    />
+                    <div
+                      data-pdf-hide="true"
+                      className="absolute -top-9 left-1/2 -translate-x-1/2 flex flex-col items-center z-50"
+                    >
+                      <button
+                        type="button"
+                        data-no-drag="true"
+                        aria-label="Drag to rotate sticker"
+                        title="Drag to rotate"
+                        onPointerDown={(e) =>
+                          startRotateStickerItem(
+                            item,
+                            e.currentTarget.parentElement?.parentElement || null,
+                            e
+                          )
+                        }
+                        className="w-6 h-6 rounded-full flex items-center justify-center shadow-md cursor-ew-resize"
+                        style={{
+                          backgroundColor: '#0F172A',
+                          color: '#38BDF8',
+                          border: '2px solid #38BDF8',
+                        }}
+                      >
+                        <RotateCw className="w-3 h-3" />
+                      </button>
+                      <span className="w-0.5 h-3 bg-[#38BDF8]" />
+                    </div>
+                  </>
+                )}
+
+                {/* Quick Hover Delete on Stickers */}
+                {!exportingPdf && (
+                  <button
+                    type="button"
+                    data-pdf-hide="true"
+                    data-no-drag="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPendingDelete({ type: 'item', item });
+                    }}
+                    aria-label="Delete sticker"
+                    title="Delete sticker"
+                    className={`absolute -top-2 -right-2 z-30 p-1 rounded-full shadow transition-opacity ${
+                      isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    }`}
+                    style={{ backgroundColor: 'rgba(220, 38, 38, 0.92)', color: '#FFFFFF' }}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+
+                {/* Visual Sticker / Badge Payload */}
+                {item.kind === 'badge' && item.badgeUniverseId && (
+                  <PremiumBadge universeId={item.badgeUniverseId} size={renderedSize} />
+                )}
+
+                {item.kind === 'theme-sticker' && item.stickerId && (
+                  <DieCutSticker stickerId={item.stickerId} size={renderedSize} />
+                )}
+
+                {item.kind === 'custom-photo' && item.dataUrl && (
+                  <img
+                    src={item.dataUrl}
+                    alt={item.label || 'Custom photo sticker'}
+                    draggable={false}
+                    style={{
+                      width: `${renderedSize}px`,
+                      height: `${renderedSize}px`,
+                      objectFit: 'contain',
+                      filter: 'drop-shadow(0 6px 12px rgba(15, 23, 42, 0.25))',
+                    }}
+                  />
+                )}
+
+                {item.kind === 'emoji' && item.emoji && (
+                  <div
+                    className="flex items-center justify-center leading-none"
+                    style={{
+                      width: `${renderedSize}px`,
+                      height: `${renderedSize}px`,
+                      fontSize: `${Math.round(renderedSize * 0.62)}px`,
+                      backgroundColor: item.withBacking ? '#FFFFFF' : 'transparent',
+                      borderRadius: item.withBacking ? '9999px' : '0px',
+                      border: item.withBacking ? '3px solid #FFFFFF' : 'none',
+                      boxShadow: item.withBacking
+                        ? '0 6px 14px rgba(15, 23, 42, 0.22)'
+                        : 'none',
+                      filter: item.withBacking
+                        ? 'none'
+                        : 'drop-shadow(0 5px 8px rgba(15, 23, 42, 0.28))',
+                    }}
+                  >
+                    {item.emoji}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </VisionBoardSurface>
 
       {/* ====================================================================
-          EDIT DREAM MODAL (Title, Notes/Caption, Category, Date, Progress, Photo, Card Style)
+          EDIT DREAM MODAL
           ==================================================================== */}
       {editingGoal && (
         <div
@@ -1202,7 +2069,6 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
               </button>
             </div>
 
-            {/* Title */}
             <div className="space-y-1">
               <label
                 className="block text-[11px] font-bold uppercase tracking-wider"
@@ -1227,7 +2093,6 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
               />
             </div>
 
-            {/* Category & Target Date */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label
@@ -1262,24 +2127,21 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                 >
                   Target Date
                 </label>
-                <div className="relative">
-                  <input
-                    type="date"
-                    value={editTargetDate}
-                    onChange={(e) => setEditTargetDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs era-mono outline-none"
-                    style={{
-                      backgroundColor: 'var(--era-surface-alt)',
-                      color: 'var(--era-text-primary)',
-                      border: '1px solid var(--era-border-strong)',
-                      borderRadius: 'var(--era-radius-input)',
-                    }}
-                  />
-                </div>
+                <input
+                  type="date"
+                  value={editTargetDate}
+                  onChange={(e) => setEditTargetDate(e.target.value)}
+                  className="w-full px-3 py-2 text-xs era-mono outline-none"
+                  style={{
+                    backgroundColor: 'var(--era-surface-alt)',
+                    color: 'var(--era-text-primary)',
+                    border: '1px solid var(--era-border-strong)',
+                    borderRadius: 'var(--era-radius-input)',
+                  }}
+                />
               </div>
             </div>
 
-            {/* Notes / Caption with one-click Clear */}
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <label
@@ -1316,7 +2178,6 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
               />
             </div>
 
-            {/* Progress Slider */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-bold">
                 <span
@@ -1361,7 +2222,6 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
               </div>
             </div>
 
-            {/* Card Style Selector */}
             <div className="space-y-1">
               <label
                 className="block text-[11px] font-bold uppercase tracking-wider"
@@ -1388,7 +2248,6 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
               </select>
             </div>
 
-            {/* Photo Preview / Replace / Remove */}
             <div
               className="p-3 space-y-2.5"
               style={{
@@ -1466,7 +2325,6 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
               )}
             </div>
 
-            {/* Footer Actions */}
             <div className="flex items-center justify-between gap-2 pt-2">
               <button
                 type="button"
@@ -1474,7 +2332,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                 onClick={() => {
                   const target = editingGoal;
                   setEditingGoal(null);
-                  setConfirmDeleteGoal(target);
+                  setPendingDelete({ type: 'dream', goal: target });
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold"
                 style={{ color: 'var(--era-danger)' }}
@@ -1518,14 +2376,14 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
       )}
 
       {/* ====================================================================
-          DELETE CONFIRMATION MODAL
+          DELETE CONFIRMATION MODAL (DREAMS, STICKERS & BADGES)
           ==================================================================== */}
-      {confirmDeleteGoal && (
+      {pendingDelete && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
           style={{ backgroundColor: 'rgba(0, 0, 0, 0.58)', backdropFilter: 'blur(4px)' }}
           onClick={() => {
-            if (!deleting) setConfirmDeleteGoal(null);
+            if (!deleting) setPendingDelete(null);
           }}
         >
           <div
@@ -1550,39 +2408,47 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
               </div>
               <div className="min-w-0 space-y-1">
                 <h3 className="text-sm font-bold era-display">
-                  Delete this dream/photo from your board?
+                  {pendingDelete.type === 'dream'
+                    ? 'Delete this dream/photo from your board?'
+                    : 'Remove this sticker/badge from your board?'}
                 </h3>
-                <p className="text-xs break-words" style={{ color: 'var(--era-text-secondary)' }}>
-                  “{confirmDeleteGoal.title}”
-                </p>
-                {confirmDeleteGoal.targetDate && (
-                  <p
-                    className="inline-flex items-center gap-1 text-[10px] era-mono"
-                    style={{ color: 'var(--era-text-muted)' }}
-                  >
-                    <Calendar className="w-3 h-3" />
-                    {confirmDeleteGoal.targetDate}
-                  </p>
+                {pendingDelete.type === 'dream' && (
+                  <>
+                    <p className="text-xs break-words" style={{ color: 'var(--era-text-secondary)' }}>
+                      “{pendingDelete.goal.title}”
+                    </p>
+                    {pendingDelete.goal.targetDate && (
+                      <p
+                        className="inline-flex items-center gap-1 text-[10px] era-mono"
+                        style={{ color: 'var(--era-text-muted)' }}
+                      >
+                        <Calendar className="w-3 h-3" />
+                        {pendingDelete.goal.targetDate}
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
             </div>
 
-            {confirmDeleteGoal.imageUrl && !brokenImages[confirmDeleteGoal.id] && (
-              <div className="h-28 w-full overflow-hidden rounded-md border border-black/10">
-                <img
-                  src={confirmDeleteGoal.imageUrl}
-                  alt={confirmDeleteGoal.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            )}
+            {pendingDelete.type === 'dream' &&
+              pendingDelete.goal.imageUrl &&
+              !brokenImages[pendingDelete.goal.id] && (
+                <div className="h-28 w-full overflow-hidden rounded-md border border-black/10">
+                  <img
+                    src={pendingDelete.goal.imageUrl}
+                    alt={pendingDelete.goal.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              )}
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 disabled={deleting}
-                onClick={() => setConfirmDeleteGoal(null)}
+                onClick={() => setPendingDelete(null)}
                 className="px-3.5 py-2 text-xs font-semibold"
                 style={{
                   backgroundColor: 'var(--era-surface-alt)',
@@ -1603,7 +2469,11 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                   borderRadius: 'var(--era-radius-button)',
                 }}
               >
-                {deleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                {deleting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
                 {deleting ? 'Deleting...' : 'Delete'}
               </button>
             </div>
