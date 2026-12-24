@@ -34,6 +34,7 @@ import { useDailyData } from '../hooks/useDailyData';
 import { usePhase4Data } from '../hooks/usePhase4Data';
 import { uploadUserImage } from '../services/phase4Service';
 import { computeLevelFromXp } from '../utils/lifeMath';
+import { MemoryScrapbookBoard } from './MemoryScrapbookBoard';
 import type { MemoryCategory } from '../types';
 
 interface MyMemoriesViewProps {
@@ -41,7 +42,7 @@ interface MyMemoriesViewProps {
   buttonClass: string;
 }
 
-type MemoriesTab = 'gallery' | 'pixels' | 'recaps' | 'wrapped';
+type MemoriesTab = 'board' | 'gallery' | 'pixels' | 'recaps' | 'wrapped';
 
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MOOD_COLORS: Record<number, { bg: string; label: string }> = {
@@ -78,7 +79,7 @@ export const MyMemoriesView: React.FC<MyMemoriesViewProps> = ({ cardClass, butto
     usePhase4Data();
 
   const currentYear = Number(todayKey.slice(0, 4)) || 2026;
-  const [activeTab, setActiveTab] = useState<MemoriesTab>('gallery');
+  const [activeTab, setActiveTab] = useState<MemoriesTab>('board');
   const [selectedYear, setSelectedYear] = useState(currentYear);
   const [selectedMonth, setSelectedMonth] = useState(Number(todayKey.slice(5, 7)) || 1);
   const [search, setSearch] = useState('');
@@ -377,6 +378,7 @@ export const MyMemoriesView: React.FC<MyMemoriesViewProps> = ({ cardClass, butto
       <div className="flex flex-wrap gap-2">
         {(
           [
+            { id: 'board', label: 'Scrapbook Board', icon: BookOpen },
             { id: 'gallery', label: 'Gallery & Timeline', icon: Camera },
             { id: 'pixels', label: 'Year in Pixels', icon: Grid },
             { id: 'recaps', label: 'Monthly & Annual Recaps', icon: Calendar },
@@ -571,6 +573,27 @@ export const MyMemoriesView: React.FC<MyMemoriesViewProps> = ({ cardClass, butto
             </div>
           </div>
         </form>
+      )}
+
+      {/* ================= TAB 0: TACTILE SCRAPBOOK BOARD ================= */}
+      {activeTab === 'board' && (
+        <MemoryScrapbookBoard
+          memories={memories}
+          todayKey={todayKey}
+          selectedYear={selectedYear}
+          selectedMonth={selectedMonth}
+          cardClass={cardClass}
+          buttonClass={buttonClass}
+          onOpenComposer={(defaultDate) => {
+            setDateKey(defaultDate);
+            setComposerOpen(true);
+          }}
+          onToggleHighlight={(memoryId, nextHighlight) =>
+            void editMemory(memoryId, { highlight: nextHighlight })
+          }
+          onDeleteMemory={(memoryId) => void removeMemory(memoryId)}
+          onOpenLightbox={(item) => setLightboxItem(item)}
+        />
       )}
 
       {/* ================= TAB 1: GALLERY & ACHIEVEMENT TIMELINE ================= */}

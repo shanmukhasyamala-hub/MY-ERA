@@ -1,3 +1,4 @@
+import type { UniverseId } from '../types';
 import {
   ALL_SHEET_STICKERS,
   SHEET_STICKERS_BY_UNIVERSE,
@@ -5,6 +6,16 @@ import {
   type SheetStickerDef,
   type StickerSheetId,
 } from './stickerSheetData';
+import {
+  ALL_MEMORY_STICKERS,
+  MEMORY_STICKERS_BY_UNIVERSE,
+  MEMORY_STICKER_SHEETS,
+  getMemorySheetStickerDef,
+  type MemorySheetBgMode,
+  type MemorySheetStickerDef,
+  type MemoryStickerCategory,
+  type MemoryStickerSheetMeta,
+} from './memoryStickerSheetData';
 
 export {
   ALL_SHEET_STICKERS,
@@ -12,6 +23,14 @@ export {
   getSheetStickerDef,
   type SheetStickerDef,
   type StickerSheetId,
+  ALL_MEMORY_STICKERS,
+  MEMORY_STICKERS_BY_UNIVERSE,
+  MEMORY_STICKER_SHEETS,
+  getMemorySheetStickerDef,
+  type MemorySheetBgMode,
+  type MemorySheetStickerDef,
+  type MemoryStickerCategory,
+  type MemoryStickerSheetMeta,
 };
 
 const SHEET_META: Record<
@@ -304,3 +323,325 @@ export function prewarmSheetStickers(stickerIds: string[]): void {
     }
   });
 }
+
+// ============================================================================
+// MEMORY SCRAPBOOK STICKER SHEETS (10 THEME-SPECIFIC SHEETS, 665+ EXACT STICKERS)
+// ============================================================================
+
+const memorySheetImagePromiseCache = new Map<UniverseId, Promise<HTMLImageElement>>();
+const memoryStickerUrlCache = new Map<string, string>();
+const memoryStickerInFlightCache = new Map<string, Promise<string>>();
+
+function loadMemorySheetImage(universeId: UniverseId): Promise<HTMLImageElement> {
+  const existing = memorySheetImagePromiseCache.get(universeId);
+  if (existing) return existing;
+
+  const meta = MEMORY_STICKER_SHEETS[universeId];
+  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => {
+      memorySheetImagePromiseCache.delete(universeId);
+      reject(new Error(`Failed to load memory sticker sheet for ${universeId}`));
+    };
+    img.src = meta.src;
+  });
+
+  memorySheetImagePromiseCache.set(universeId, promise);
+  return promise;
+}
+
+function isMemorySheetBackgroundPixel(
+  r: number,
+  g: number,
+  b: number,
+  mode: MemorySheetBgMode
+): boolean {
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  const sat = mx - mn;
+
+  // Preserve the crisp white die-cut outline around every sticker
+  if (r >= 242 && g >= 241 && b >= 238 && r - b <= 8) return false;
+
+  if (mode === 'dark') {
+    return mx < 108 && b >= r - 12;
+  }
+  if (mode === 'dark-space') {
+    return b < 142 && r < 102 && g < 118 && b >= r - 8;
+  }
+  if (mode === 'wood-dark') {
+    return r < 164 && g < 126 && b < 100 && r >= g - 6 && g >= b - 12;
+  }
+  if (mode === 'cork') {
+    return (
+      r >= 134 &&
+      r <= 236 &&
+      g >= 90 &&
+      g <= 202 &&
+      b >= 52 &&
+      b <= 160 &&
+      r - b >= 38 &&
+      r - g >= 14 &&
+      g - b >= 14
+    );
+  }
+  if (mode === 'wood-light') {
+    return (
+      r >= 168 &&
+      r <= 244 &&
+      g >= 134 &&
+      g <= 220 &&
+      b >= 94 &&
+      b <= 188 &&
+      r - b >= 34 &&
+      r - g >= 8 &&
+      g - b >= 14
+    );
+  }
+  if (mode === 'cream-mint') {
+    if (r >= 186 && g >= 196 && b >= 178 && sat <= 38) return true;
+  }
+  // Cream paper, grid lines, and subtle comic halftone dots
+  return r >= 210 && g >= 200 && b >= 174 && r - b >= 6 && sat <= 46;
+}
+
+function sliceMemoryStickerFromImage(
+  img: HTMLImageElement,
+  def: MemorySheetStickerDef,
+  bgMode: MemorySheetBgMode
+): string {
+  const pad = 4;
+  const sx = Math.max(0, def.x - pad);
+  const sy = Math.max(0, def.y - pad);
+  const sw = Math.min(img.naturalWidth - sx, def.w + pad * 2);
+  const sh = Math.min(img.naturalHeight - sy, def.h + pad * 2);
+
+  if (sw <= 2 || sh <= 2) return '';
+
+  const canvas = document.createElement('canvas');
+  canvas.width = sw;
+  canvas.height = sh;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return '';
+
+  ctx.clearRect(0, 0, sw, sh);
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+
+  const imgData = ctx.getImageData(0, 0, sw, sh);
+  const data = imgData.data;
+  const total = sw * sh;
+  const bgMask = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+
+  const isBgIdx = (idx: number): boolean => {
+    const o = idx * 4;
+    return isMemorySheetBackgroundPixel(data[o], data[o + 1], data[o + 2], bgMode);
+  };
+
+  const trySeed = (x: number, y: number) => {
+    const idx = y * sw + x;
+    if (!bgMask[idx] && isBgIdx(idx)) {
+      bgMask[idx] = 1;
+      queue[tail++] = idx;
+    }
+  };
+
+  for (let x = 0; x < sw; x++) {
+    trySeed(x, 0);
+    trySeed(x, sh - 1);
+  }
+  for (let y = 0; y < sh; y++) {
+    trySeed(0, y);
+    trySeed(sw - 1, y);
+  }
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const cx = idx % sw;
+    const cy = (idx - cx) / sw;
+
+    if (cx > 0) {
+      const n = idx - 1;
+      if (!bgMask[n] && isBgIdx(n)) {
+        bgMask[n] = 1;
+        queue[tail++] = n;
+      }
+    }
+    if (cx < sw - 1) {
+      const n = idx + 1;
+      if (!bgMask[n] && isBgIdx(n)) {
+        bgMask[n] = 1;
+        queue[tail++] = n;
+      }
+    }
+    if (cy > 0) {
+      const n = idx - sw;
+      if (!bgMask[n] && isBgIdx(n)) {
+        bgMask[n] = 1;
+        queue[tail++] = n;
+      }
+    }
+    if (cy < sh - 1) {
+      const n = idx + sw;
+      if (!bgMask[n] && isBgIdx(n)) {
+        bgMask[n] = 1;
+        queue[tail++] = n;
+      }
+    }
+  }
+
+  // Drop tiny disconnected neighbor fragments touching only the outer padding margin
+  const vis = new Uint8Array(total);
+  const compQueue = new Int32Array(total);
+  const coreX0 = Math.min(5, Math.floor(sw / 4));
+  const coreY0 = Math.min(5, Math.floor(sh / 4));
+  const coreX1 = Math.max(coreX0 + 1, sw - 6);
+  const coreY1 = Math.max(coreY0 + 1, sh - 6);
+
+  for (let i = 0; i < total; i++) {
+    if (bgMask[i] || vis[i]) continue;
+    let ch = 0;
+    let ct = 0;
+    compQueue[ct++] = i;
+    vis[i] = 1;
+    let touchesCore = false;
+
+    while (ch < ct) {
+      const cur = compQueue[ch++];
+      const cx = cur % sw;
+      const cy = (cur - cx) / sw;
+      if (cx >= coreX0 && cx <= coreX1 && cy >= coreY0 && cy <= coreY1) {
+        touchesCore = true;
+      }
+      if (cx > 0 && !bgMask[cur - 1] && !vis[cur - 1]) {
+        vis[cur - 1] = 1;
+        compQueue[ct++] = cur - 1;
+      }
+      if (cx < sw - 1 && !bgMask[cur + 1] && !vis[cur + 1]) {
+        vis[cur + 1] = 1;
+        compQueue[ct++] = cur + 1;
+      }
+      if (cy > 0 && !bgMask[cur - sw] && !vis[cur - sw]) {
+        vis[cur - sw] = 1;
+        compQueue[ct++] = cur - sw;
+      }
+      if (cy < sh - 1 && !bgMask[cur + sw] && !vis[cur + sw]) {
+        vis[cur + sw] = 1;
+        compQueue[ct++] = cur + sw;
+      }
+    }
+
+    if (!touchesCore && ct < 260) {
+      for (let k = 0; k < ct; k++) {
+        bgMask[compQueue[k]] = 1;
+      }
+    }
+  }
+
+  // Apply transparent alpha + clean 1px edge anti-aliasing on background transitions
+  for (let i = 0; i < total; i++) {
+    const o = i * 4;
+    if (bgMask[i]) {
+      data[o + 3] = 0;
+      continue;
+    }
+    const cx = i % sw;
+    const cy = (i - cx) / sw;
+    const touchesBg =
+      (cx > 0 && bgMask[i - 1]) ||
+      (cx < sw - 1 && bgMask[i + 1]) ||
+      (cy > 0 && bgMask[i - sw]) ||
+      (cy < sh - 1 && bgMask[i + sw]);
+    if (touchesBg) {
+      const r = data[o];
+      const g = data[o + 1];
+      const b = data[o + 2];
+      // Keep crisp white die-cut border fully opaque; gently soften dark/colored fringe
+      const isWhiteOutline = r >= 232 && g >= 230 && b >= 225 && Math.abs(r - b) <= 14;
+      if (!isWhiteOutline) {
+        data[o + 3] = 190;
+      }
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+
+  // Trim excess transparent border keeping a neat 2px margin
+  let minX = sw;
+  let minY = sh;
+  let maxX = 0;
+  let maxY = 0;
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      if (data[(y * sw + x) * 4 + 3] > 24) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX <= minX || maxY <= minY) {
+    return canvas.toDataURL('image/png');
+  }
+
+  const trimPad = 2;
+  const tx = Math.max(0, minX - trimPad);
+  const ty = Math.max(0, minY - trimPad);
+  const tw = Math.min(sw - tx, maxX - minX + 1 + trimPad * 2);
+  const th = Math.min(sh - ty, maxY - minY + 1 + trimPad * 2);
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = tw;
+  outCanvas.height = th;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return canvas.toDataURL('image/png');
+  outCtx.drawImage(canvas, tx, ty, tw, th, 0, 0, tw, th);
+  return outCanvas.toDataURL('image/png');
+}
+
+export function getCachedMemoryStickerUrl(stickerId: string): string | undefined {
+  return memoryStickerUrlCache.get(stickerId);
+}
+
+export async function extractMemoryStickerUrl(stickerId: string): Promise<string> {
+  const cached = memoryStickerUrlCache.get(stickerId);
+  if (cached) return cached;
+
+  const inflight = memoryStickerInFlightCache.get(stickerId);
+  if (inflight) return inflight;
+
+  const def = getMemorySheetStickerDef(stickerId);
+  if (!def) return '';
+
+  const meta = MEMORY_STICKER_SHEETS[def.universeId];
+  const promise = loadMemorySheetImage(def.universeId)
+    .then((img) => {
+      const url = sliceMemoryStickerFromImage(img, def, meta.bgMode);
+      if (url) memoryStickerUrlCache.set(stickerId, url);
+      memoryStickerInFlightCache.delete(stickerId);
+      return url;
+    })
+    .catch(() => {
+      memoryStickerInFlightCache.delete(stickerId);
+      return '';
+    });
+
+  memoryStickerInFlightCache.set(stickerId, promise);
+  return promise;
+}
+
+export function prewarmMemoryStickers(universeId: UniverseId, limit = 32): void {
+  const list = MEMORY_STICKERS_BY_UNIVERSE[universeId] || [];
+  list.slice(0, limit).forEach((s) => {
+    if (!memoryStickerUrlCache.has(s.id)) {
+      void extractMemoryStickerUrl(s.id);
+    }
+  });
+}
+

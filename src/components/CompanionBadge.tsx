@@ -71,108 +71,106 @@ export const CompanionBadge: React.FC<CompanionBadgeProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Draggable Floating Character Badge */}
-      <motion.div
-        drag
-        dragMomentum={false}
-        dragElastic={0.08}
-        onDragStart={() => {
-          draggingRef.current = false;
-        }}
-        onDrag={(_event, info) => {
-          if (Math.hypot(info.offset.x, info.offset.y) > 6) {
-            draggingRef.current = true;
-          }
-        }}
-        onDragEnd={() => {
-          if (draggingRef.current) {
-            window.setTimeout(() => {
-              draggingRef.current = false;
-            }, 90);
-          }
-        }}
-        className={`fixed ${bottomOffsetClass} z-40 select-none`}
-        style={{ touchAction: 'none' }}
-      >
-        {/* Lightweight preview card before sign-in (Universe Select / Onboarding) */}
-        <AnimatePresence>
-          {expanded && !isWorkspaceAuthenticated && (
+      {/* Unified Fixed Sliding Right-Hand Sidebar (even before sign-in on Universe Select / Onboarding) */}
+      <AnimatePresence>
+        {expanded && !isWorkspaceAuthenticated && (
+          <div className="fixed inset-0 z-50 pointer-events-none">
             <motion.div
-              initial={{ opacity: 0, y: 12, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.96 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="mb-3 w-72 sm:w-80 p-4"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setExpanded(false)}
+              aria-hidden="true"
+              className="fixed inset-0 bg-black/35 backdrop-blur-[2px] pointer-events-auto"
+            />
+            <motion.aside
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              aria-label={`${companion.name} Companion Sidebar`}
+              className="fixed right-0 top-0 bottom-0 z-50 w-[400px] max-w-[90vw] p-5 flex flex-col justify-between overflow-y-auto pointer-events-auto"
               style={{
                 backgroundColor: 'var(--era-surface)',
                 color: 'var(--era-text-primary)',
-                border: '1px solid var(--era-border-strong)',
-                borderRadius: 'var(--era-radius-card)',
-                boxShadow: '0 16px 40px rgba(0, 0, 0, 0.28)',
+                borderLeft: '2px solid var(--era-border-strong)',
+                boxShadow: '-12px 0 36px rgba(0, 0, 0, 0.28)',
               }}
             >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <CompanionAvatar companionId={companion.id} size={38} />
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold truncate">{companion.name}</p>
-                    <p className="text-xs truncate" style={{ color: 'var(--era-text-muted)' }}>
-                      {companion.role} · {theme.name}
-                    </p>
+              <div>
+                <div className="flex items-start justify-between gap-3 pb-4 border-b" style={{ borderColor: 'var(--era-border)' }}>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <CompanionAvatar companionId={companion.id} size={42} />
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold truncate">{companion.name}</p>
+                      <p className="text-xs truncate" style={{ color: 'var(--era-text-muted)' }}>
+                        {companion.role} · {theme.name}
+                      </p>
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setExpanded(false)}
+                    aria-label="Close companion sidebar"
+                    className="p-1.5 rounded-md hover:opacity-80 transition-opacity"
+                    style={{ color: 'var(--era-text-muted)' }}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setExpanded(false)}
-                  aria-label="Close companion panel"
-                  className="p-1.5 rounded-md hover:opacity-80 transition-opacity"
-                  style={{ color: 'var(--era-text-muted)' }}
+
+                <div
+                  className="mt-4 p-4"
+                  style={{
+                    backgroundColor: 'var(--era-surface-alt)',
+                    border: '1px solid var(--era-border)',
+                    borderRadius: 'var(--era-radius-card)',
+                  }}
                 >
-                  <X className="w-4 h-4" />
-                </button>
+                  <p
+                    className="text-sm leading-relaxed"
+                    style={{ color: 'var(--era-text-secondary)' }}
+                  >
+                    {activeTip}
+                  </p>
+                </div>
+
+                {/* Selectable archetypes for Comic Heroes & Cat & Mouse Chase */}
+                {theme.companions.length > 1 && (
+                  <div className="mt-4 pt-4 border-t" style={{ borderColor: 'var(--era-border)' }}>
+                    <p className="text-xs font-medium mb-2" style={{ color: 'var(--era-text-muted)' }}>
+                      Switch companion voice
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {theme.companions.map((arch) => {
+                        const isSelected = arch.id === companion.id;
+                        return (
+                          <button
+                            key={arch.id}
+                            type="button"
+                            onClick={() => handleArchetypeSwitch(arch.id)}
+                            className="px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap"
+                            style={{
+                              backgroundColor: isSelected
+                                ? 'var(--era-accent)'
+                                : 'var(--era-surface-alt)',
+                              color: isSelected
+                                ? 'var(--era-accent-text)'
+                                : 'var(--era-text-primary)',
+                              borderRadius: 'var(--era-radius-button)',
+                            }}
+                          >
+                            {arch.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <p
-                className="mt-3 text-sm leading-relaxed"
-                style={{ color: 'var(--era-text-secondary)' }}
-              >
-                {activeTip}
-              </p>
-
-              {/* Selectable archetypes for Comic Heroes & Cat & Mouse Chase */}
-              {theme.companions.length > 1 && (
-                <div className="mt-3 pt-3 border-t" style={{ borderColor: 'var(--era-border)' }}>
-                  <p className="text-xs font-medium mb-2" style={{ color: 'var(--era-text-muted)' }}>
-                    Switch companion archetype
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {theme.companions.map((arch) => {
-                      const isSelected = arch.id === companion.id;
-                      return (
-                        <button
-                          key={arch.id}
-                          type="button"
-                          onClick={() => handleArchetypeSwitch(arch.id)}
-                          className="px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap"
-                          style={{
-                            backgroundColor: isSelected
-                              ? 'var(--era-accent)'
-                              : 'var(--era-surface-alt)',
-                            color: isSelected
-                              ? 'var(--era-accent-text)'
-                              : 'var(--era-text-primary)',
-                            borderRadius: 'var(--era-radius-button)',
-                          }}
-                        >
-                          {arch.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div className="mt-4 flex items-center gap-2">
+              <div className="pt-4 border-t flex items-center gap-2" style={{ borderColor: 'var(--era-border)' }}>
                 <button
                   type="button"
                   onClick={handleNextTip}
@@ -217,9 +215,34 @@ export const CompanionBadge: React.FC<CompanionBadgeProps> = ({
                   <Palette className="w-4 h-4" />
                 </button>
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Draggable Floating Character Badge */}
+      <motion.div
+        drag
+        dragMomentum={false}
+        dragElastic={0.08}
+        onDragStart={() => {
+          draggingRef.current = false;
+        }}
+        onDrag={(_event, info) => {
+          if (Math.hypot(info.offset.x, info.offset.y) > 6) {
+            draggingRef.current = true;
+          }
+        }}
+        onDragEnd={() => {
+          if (draggingRef.current) {
+            window.setTimeout(() => {
+              draggingRef.current = false;
+            }, 90);
+          }
+        }}
+        className={`fixed ${bottomOffsetClass} z-40 select-none`}
+        style={{ touchAction: 'none' }}
+      >
 
         {/* Compact Circular Draggable Floating Companion Icon (never overlaps cards or Workout Timer) */}
         <button

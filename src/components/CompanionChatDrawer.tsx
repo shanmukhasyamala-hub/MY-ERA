@@ -182,6 +182,15 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
     scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [modeMessages.length, sending, failedAttempt, coachMode]);
 
+  // Dismiss sidebar on Escape key
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   // Build strict non-secret workspace snapshot (Secret Diary & private notes are NEVER included)
   const buildSafeWorkspaceContext = () => {
     const tz = profile?.timezone || 'UTC';
@@ -596,21 +605,37 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
                   : '';
 
   return (
-    <motion.aside
-      initial={{ opacity: 0, y: 18, scale: 0.97 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: 14, scale: 0.97 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-      aria-label={`${companion.name} AI Companion Drawer`}
-      className={`fixed bottom-24 right-3 sm:right-6 z-50 w-[min(94vw,430px)] h-[min(78vh,640px)] flex flex-col overflow-hidden ${drawerThemeClass}`}
-      style={{
-        backgroundColor: 'var(--era-surface)',
-        color: 'var(--era-text-primary)',
-        border: drawerThemeClass ? undefined : '1.5px solid var(--era-border-strong)',
-        borderRadius: 'var(--era-radius-card)',
-        boxShadow: drawerThemeClass ? undefined : 'var(--era-card-shadow)',
-      }}
-    >
+    <div className="fixed inset-0 z-50 pointer-events-none">
+      {/* Dismissible Backdrop Blur Overlay */}
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.2 }}
+        onClick={onClose}
+        aria-hidden="true"
+        className="fixed inset-0 bg-black/35 backdrop-blur-[2px] pointer-events-auto"
+      />
+
+      {/* Unified Fixed Sliding Right-Hand AI Companion Sidebar */}
+      <motion.aside
+        initial={{ x: '100%' }}
+        animate={{ x: 0 }}
+        exit={{ x: '100%' }}
+        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+        aria-label={`${companion.name} AI Companion Sidebar`}
+        className={`fixed right-0 top-0 bottom-0 z-50 w-[400px] max-w-[90vw] flex flex-col overflow-hidden pointer-events-auto ${drawerThemeClass}`}
+        style={{
+          backgroundColor: 'var(--era-surface)',
+          color: 'var(--era-text-primary)',
+          borderLeft: '2px solid var(--era-border-strong)',
+          borderTop: 'none',
+          borderRight: 'none',
+          borderBottom: 'none',
+          borderRadius: 0,
+          boxShadow: '-12px 0 36px rgba(0, 0, 0, 0.28)',
+        }}
+      >
       {/* Top Companion Header */}
       <div
         className="px-4 py-3 border-b shrink-0"
@@ -1272,6 +1297,7 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
           </button>
         </div>
       </form>
-    </motion.aside>
+      </motion.aside>
+    </div>
   );
 };
