@@ -1,88 +1,12 @@
 import type { UniverseId } from '../types';
 import {
   DARK_BADGE_SHEETS,
-  DAY_366_SPECIAL_BOX,
-  QUARTER_BADGE_SHEET_SRC,
-  QUARTER_GRID_CONFIGS,
   THEME_BADGE_BOXES,
   THEME_BADGE_SHEET_SRC,
-  type BadgeQuarterId,
   type NormalizedBox,
 } from './badgeSheetData';
 
-export {
-  QUARTER_GRID_CONFIGS,
-  THEME_BADGE_SHEET_SRC,
-  QUARTER_BADGE_SHEET_SRC,
-  type BadgeQuarterId,
-};
-
-export interface DailyBadgeLookup {
-  dayOfYear: number;
-  quarter: BadgeQuarterId;
-  monthIndex: number;
-  monthName: string;
-  dayOfMonth: number;
-  themesLabel: string;
-  box: NormalizedBox;
-  isGrandMaster: boolean;
-}
-
-const ALL_QUARTER_LIST: BadgeQuarterId[] = ['q1', 'q2', 'q3', 'q4'];
-
-/**
- * Resolves any dayOfYear (1..366) to its exact quarter sheet, month, date, and normalized crop box.
- */
-export function getDailyBadgeLookup(dayOfYear: number): DailyBadgeLookup {
-  const clamped = Math.max(1, Math.min(366, Math.round(dayOfYear)));
-
-  for (const qId of ALL_QUARTER_LIST) {
-    const cfg = QUARTER_GRID_CONFIGS[qId];
-    for (const m of cfg.months) {
-      const endDay = m.startDayOfYear + m.days - 1;
-      if (clamped >= m.startDayOfYear && clamped <= endDay) {
-        const dayOfMonth = clamped - m.startDayOfYear + 1;
-
-        if (clamped === 366) {
-          return {
-            dayOfYear: 366,
-            quarter: 'q4',
-            monthIndex: 11,
-            monthName: 'December',
-            dayOfMonth: 31,
-            themesLabel: m.themesLabel,
-            box: DAY_366_SPECIAL_BOX,
-            isGrandMaster: true,
-          };
-        }
-
-        const idxInMonth = dayOfMonth - 1;
-        const row = Math.floor(idxInMonth / 7);
-        const col = idxInMonth % 7;
-        const cellW = (m.x1 - m.x0) / 7;
-        // Inset horizontally by 6% of cell width to keep vertical grid borders strictly outside crop
-        const padX = cellW * 0.06;
-        const fx = m.x0 + col * cellW + padX;
-        const fw = cellW - padX * 2;
-        const [fy0, fy1] = cfg.rowIconBands[Math.min(4, row)];
-        const fh = fy1 - fy0;
-
-        return {
-          dayOfYear: clamped,
-          quarter: qId,
-          monthIndex: m.monthIndex,
-          monthName: m.name,
-          dayOfMonth,
-          themesLabel: m.themesLabel,
-          box: [fx, fy0, fw, fh],
-          isGrandMaster: false,
-        };
-      }
-    }
-  }
-
-  return getDailyBadgeLookup(1);
-}
+export { THEME_BADGE_SHEET_SRC };
 
 const imagePromiseCache = new Map<string, Promise<HTMLImageElement>>();
 const extractedUrlCache = new Map<string, string>();
@@ -108,9 +32,11 @@ function loadSheetImage(src: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Crops a badge from its source sheet using normalized [fx, fy, fw, fh] coordinates,
- * removes ONLY the outer sheet background using perimeter-seeded flood-fill + soft edge feathering
- * (supporting both light cream and dark midnight/wood sheets!), trims cleanly, and upscales smoothly.
+ * Crops a single badge from its 1344x756 master theme sheet using exact normalized
+ * [fx, fy, fw, fh] coordinates, removes ONLY the exterior sheet background via
+ * perimeter-seeded BFS flood-fill + smooth anti-aliased edge feathering (preserving
+ * 100% of the inner illustration, colors, borders, and metallic details untouched),
+ * trims cleanly, and outputs a crisp high-DPI transparent PNG data URL.
  */
 function cropAndExtractBadge(
   img: HTMLImageElement,
@@ -123,8 +49,8 @@ function cropAndExtractBadge(
 
   const sx = Math.max(0, Math.floor(fx * nw));
   const sy = Math.max(0, Math.floor(fy * nh));
-  const sw = Math.max(8, Math.min(nw - sx, Math.ceil(fw * nw)));
-  const sh = Math.max(8, Math.min(nh - sy, Math.ceil(fh * nh)));
+  const sw = Math.max(12, Math.min(nw - sx, Math.ceil(fw * nw)));
+  const sh = Math.max(12, Math.min(nh - sy, Math.ceil(fh * nh)));
 
   const workCanvas = document.createElement('canvas');
   workCanvas.width = sw;
@@ -138,7 +64,7 @@ function cropAndExtractBadge(
   const imgData = ctx.getImageData(0, 0, sw, sh);
   const data = imgData.data;
 
-  // Estimate local panel background from the perimeter ring of the crop (median R, G, B)
+  // Estimate local panel backdrop from the perimeter ring of the crop (median R, G, B)
   const rs: number[] = [];
   const gs: number[] = [];
   const bs: number[] = [];
@@ -163,9 +89,9 @@ function cropAndExtractBadge(
   const bgG = gs[gs.length >> 1] ?? (options.isDarkSheet ? 32 : 246);
   const bgB = bs[bs.length >> 1] ?? (options.isDarkSheet ? 48 : 238);
 
-  // Adaptive color tolerance for JPEG compression around badge contours
-  const tol = options.isDarkSheet ? 52 : 44;
-  const featherSpan = 26;
+  // Conservative tolerance so interior pale/dark enamel details are NEVER touched
+  const tol = options.isDarkSheet ? 44 : 38;
+  const featherSpan = 22;
 
   const colorDist = (idx: number): number => {
     const o = idx * 4;
@@ -234,7 +160,7 @@ function cropAndExtractBadge(
     }
   }
 
-  // Apply transparent alpha + smooth anti-aliased edge feathering on boundary pixels
+  // Apply transparent alpha + smooth anti-aliased edge feathering strictly along exterior boundary
   let opaqueCount = 0;
   for (let i = 0; i < total; i++) {
     const o = i * 4;
@@ -260,15 +186,14 @@ function cropAndExtractBadge(
     if (data[o + 3] > 30) opaqueCount++;
   }
 
-  // Safety guard: if flood-fill ate almost the whole badge (rare low-contrast case),
-  // restore an elliptical soft mask around the center so artwork is never blank!
-  if (opaqueCount < total * 0.14) {
+  // Safety guard: never allow an overly aggressive flood-fill to erase artwork
+  if (opaqueCount < total * 0.16) {
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
   } else {
     ctx.putImageData(imgData, 0, 0);
   }
 
-  // Tightly trim transparent border while keeping 1px padding
+  // Tight trim transparent edges while preserving 2px breathing room
   const finalData = ctx.getImageData(0, 0, sw, sh).data;
   let minX = sw;
   let minY = sh;
@@ -285,13 +210,13 @@ function cropAndExtractBadge(
     }
   }
 
-  const tx = maxX > minX ? Math.max(0, minX - 1) : 0;
-  const ty = maxY > minY ? Math.max(0, minY - 1) : 0;
-  const tw = maxX > minX ? Math.min(sw - tx, maxX - minX + 3) : sw;
-  const th = maxY > minY ? Math.min(sh - ty, maxY - minY + 3) : sh;
+  const tx = maxX > minX ? Math.max(0, minX - 2) : 0;
+  const ty = maxY > minY ? Math.max(0, minY - 2) : 0;
+  const tw = maxX > minX ? Math.min(sw - tx, maxX - minX + 5) : sw;
+  const th = maxY > minY ? Math.min(sh - ty, maxY - minY + 5) : sh;
 
-  // Render cleanly onto a crisp square high-DPI output canvas (smooth upscaling)
-  const outSize = options.outputSize ?? 192;
+  // Render onto a crisp square high-DPI canvas for sharp display and 2x PNG exports
+  const outSize = options.outputSize ?? 320;
   const outCanvas = document.createElement('canvas');
   outCanvas.width = outSize;
   outCanvas.height = outSize;
@@ -301,7 +226,7 @@ function cropAndExtractBadge(
   outCtx.imageSmoothingEnabled = true;
   outCtx.imageSmoothingQuality = 'high';
 
-  const pad = Math.round(outSize * 0.05);
+  const pad = Math.round(outSize * 0.04);
   const avail = outSize - pad * 2;
   const fit = Math.min(avail / tw, avail / th);
   const dw = Math.round(tw * fit);
@@ -314,7 +239,8 @@ function cropAndExtractBadge(
 }
 
 export function getCachedThemeBadgeUrl(universeId: UniverseId, slotIndex: number): string | undefined {
-  return extractedUrlCache.get(`theme:${universeId}:${slotIndex}`);
+  const idx = Math.max(0, Math.min(23, slotIndex));
+  return extractedUrlCache.get(`theme:${universeId}:${idx}`);
 }
 
 export async function extractThemeBadgeUrl(
@@ -335,41 +261,7 @@ export async function extractThemeBadgeUrl(
 
   const promise = loadSheetImage(src)
     .then((img) => {
-      const url = cropAndExtractBadge(img, box, { isDarkSheet, outputSize: 220 });
-      if (url) extractedUrlCache.set(key, url);
-      inFlightCache.delete(key);
-      return url;
-    })
-    .catch(() => {
-      inFlightCache.delete(key);
-      return '';
-    });
-
-  inFlightCache.set(key, promise);
-  return promise;
-}
-
-export function getCachedDailyBadgeUrl(dayOfYear: number): string | undefined {
-  const d = Math.max(1, Math.min(366, Math.round(dayOfYear)));
-  return extractedUrlCache.get(`daily:${d}`);
-}
-
-export async function extractDailyBadgeUrl(dayOfYear: number): Promise<string> {
-  const lookup = getDailyBadgeLookup(dayOfYear);
-  const key = `daily:${lookup.dayOfYear}`;
-  const cached = extractedUrlCache.get(key);
-  if (cached) return cached;
-
-  const inflight = inFlightCache.get(key);
-  if (inflight) return inflight;
-
-  const src = QUARTER_BADGE_SHEET_SRC[lookup.quarter];
-  const promise = loadSheetImage(src)
-    .then((img) => {
-      const url = cropAndExtractBadge(img, lookup.box, {
-        isDarkSheet: false,
-        outputSize: lookup.isGrandMaster ? 220 : 144,
-      });
+      const url = cropAndExtractBadge(img, box, { isDarkSheet, outputSize: 320 });
       if (url) extractedUrlCache.set(key, url);
       inFlightCache.delete(key);
       return url;
@@ -387,19 +279,6 @@ export function prewarmThemeBadges(universeId: UniverseId): void {
   for (let i = 0; i < 24; i++) {
     if (!extractedUrlCache.has(`theme:${universeId}:${i}`)) {
       void extractThemeBadgeUrl(universeId, i);
-    }
-  }
-}
-
-export function prewarmQuarterDailyBadges(quarter: BadgeQuarterId): void {
-  const cfg = QUARTER_GRID_CONFIGS[quarter];
-  if (!cfg) return;
-  for (const m of cfg.months) {
-    for (let d = 0; d < m.days; d++) {
-      const doy = m.startDayOfYear + d;
-      if (!extractedUrlCache.has(`daily:${doy}`)) {
-        void extractDailyBadgeUrl(doy);
-      }
     }
   }
 }

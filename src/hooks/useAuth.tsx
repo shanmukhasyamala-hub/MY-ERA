@@ -120,6 +120,7 @@ interface AuthContextValue {
   awardLifeXp: (delta: number, reason?: string) => Promise<void>;
   claimMissionReward: (missionKey: string, xpReward: number, label: string) => Promise<boolean>;
   toggleEquippedDecoration: (decorationId: string) => Promise<void>;
+  togglePinnedBadge: (badgeId: string, badgeTitle?: string) => Promise<void>;
   deleteAccount: () => Promise<void>;
 }
 
@@ -670,6 +671,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const nextGam = {
         claimedMissionKeys: nextClaimed,
         equippedDecorations: currentGam.equippedDecorations || [],
+        pinnedBadges: currentGam.pinnedBadges || [],
       };
 
       const prevXp = lifeXpRef.current;
@@ -705,6 +707,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const currentGam = profile.gamification || {
         claimedMissionKeys: [],
         equippedDecorations: [],
+        pinnedBadges: [],
       };
       const exists = currentGam.equippedDecorations.includes(decorationId);
       const nextEquipped = exists
@@ -713,6 +716,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const nextGam = {
         claimedMissionKeys: currentGam.claimedMissionKeys || [],
         equippedDecorations: nextEquipped,
+        pinnedBadges: currentGam.pinnedBadges || [],
       };
       setProfile((prev) => (prev ? { ...prev, gamification: nextGam } : prev));
       await updateUserProfileDetails(uid, { gamification: nextGam });
@@ -720,6 +724,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         exists ? 'Collectible stored in gallery' : 'Collectible pinned to your workspace',
         undefined,
         'info'
+      );
+    },
+    [profile, notify]
+  );
+
+  const togglePinnedBadge = useCallback(
+    async (badgeId: string, badgeTitle?: string) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || !profile) return;
+      const currentGam = profile.gamification || {
+        claimedMissionKeys: [],
+        equippedDecorations: [],
+        pinnedBadges: [],
+      };
+      const existingPins = currentGam.pinnedBadges || [];
+      const exists = existingPins.includes(badgeId);
+      if (!exists && existingPins.length >= 6) {
+        notify(
+          'Maximum 6 pinned badges reached',
+          'Unpin a badge first to pin a new one on MY HOME.',
+          'warning'
+        );
+        return;
+      }
+      const nextPinned = exists
+        ? existingPins.filter((id) => id !== badgeId)
+        : [...existingPins, badgeId].slice(0, 6);
+      const nextGam = {
+        claimedMissionKeys: currentGam.claimedMissionKeys || [],
+        equippedDecorations: currentGam.equippedDecorations || [],
+        pinnedBadges: nextPinned,
+      };
+      setProfile((prev) => (prev ? { ...prev, gamification: nextGam } : prev));
+      await updateUserProfileDetails(uid, { gamification: nextGam });
+      notify(
+        exists ? 'Badge unpinned from MY HOME' : 'Badge pinned to MY HOME',
+        badgeTitle,
+        exists ? 'info' : 'success'
       );
     },
     [profile, notify]
@@ -918,6 +960,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       awardLifeXp,
       claimMissionReward,
       toggleEquippedDecoration,
+      togglePinnedBadge,
       deleteAccount,
     }),
     [
@@ -959,6 +1002,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       awardLifeXp,
       claimMissionReward,
       toggleEquippedDecoration,
+      togglePinnedBadge,
       deleteAccount,
     ]
   );

@@ -38,8 +38,12 @@ import {
   daysUntilDate,
   getThemeAttendanceCue,
 } from '../utils/lifeMath';
-import { THEME_COLLECTIBLES } from '../services/gamificationCatalog';
+import {
+  OFFICIAL_ACHIEVEMENT_META,
+  THEME_COLLECTIBLES,
+} from '../services/gamificationCatalog';
 import { CollectibleSymbol } from './CollectibleSymbol';
+import { ThemeBadgeImage } from './SheetBadgeImage';
 import {
   ThemeBudgetGauge,
   ThemeHabitBadge,
@@ -96,7 +100,7 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
   cardClass,
   buttonClass,
 }) => {
-  const { profile, habits } = useAuth();
+  const { profile, habits, togglePinnedBadge } = useAuth();
   const { theme, playThemeTapSound, notify } = useTheme();
   const {
     todayKey,
@@ -1657,6 +1661,100 @@ export const BentoDashboard: React.FC<BentoDashboardProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Pinned Achievements Row on MY HOME (up to 6 exact cropped active-theme badges) */}
+      {(() => {
+        const pinnedIds = (profile?.gamification?.pinnedBadges || []).slice(0, 6);
+        const pinnedBadges = pinnedIds
+          .map((id) => OFFICIAL_ACHIEVEMENT_META.find((b) => b.id === id))
+          .filter((b): b is (typeof OFFICIAL_ACHIEVEMENT_META)[number] => Boolean(b));
+        if (pinnedBadges.length === 0) return null;
+
+        return (
+          <section
+            aria-label="Pinned Achievements"
+            className={`px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${cardClass}`}
+            style={{
+              backgroundColor: 'var(--era-surface)',
+              borderRadius: 'var(--era-radius-card)',
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+              <div className="shrink-0 pr-1">
+                <p
+                  className="text-[11px] font-bold uppercase tracking-wider"
+                  style={{ color: 'var(--era-accent)' }}
+                >
+                  Pinned Achievements
+                </p>
+                <p className="text-[10px]" style={{ color: 'var(--era-text-muted)' }}>
+                  {pinnedBadges.length}/6 · {theme.name}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {pinnedBadges.map((badge) => (
+                  <div
+                    key={badge.id}
+                    className="group relative inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl transition-transform hover:-translate-y-0.5"
+                    style={{
+                      backgroundColor: 'var(--era-surface-alt)',
+                      border: '1px solid var(--era-border-strong)',
+                    }}
+                  >
+                    <ThemeBadgeImage
+                      universeId={theme.id}
+                      slotIndex={badge.slotIndex}
+                      alt={`${badge.title} — ${theme.name}`}
+                      size={38}
+                    />
+                    <div className="min-w-0 pr-1">
+                      <p className="text-xs font-bold leading-tight whitespace-nowrap">
+                        {badge.title}
+                      </p>
+                      <p
+                        className="text-[10px] era-mono font-semibold leading-tight"
+                        style={{ color: 'var(--era-accent)' }}
+                      >
+                        +{badge.xpReward.toLocaleString()} XP
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playThemeTapSound();
+                        void togglePinnedBadge(badge.id, badge.title);
+                      }}
+                      title={`Unpin ${badge.title}`}
+                      aria-label={`Unpin ${badge.title} from MY HOME`}
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity shadow-sm"
+                      style={{
+                        backgroundColor: 'var(--era-surface)',
+                        color: 'var(--era-text-primary)',
+                        border: '1px solid var(--era-border-strong)',
+                      }}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                playThemeTapSound();
+                onNavigate('rewards');
+              }}
+              className="text-xs font-semibold hover:underline whitespace-nowrap self-start sm:self-center shrink-0"
+              style={{ color: 'var(--era-accent)' }}
+            >
+              Manage Badges
+            </button>
+          </section>
+        );
+      })()}
 
       {/* Equipped Theme Collectibles Shelf (renders when pinned) */}
       {(() => {

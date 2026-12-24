@@ -338,6 +338,11 @@ export async function updateUserProfileDetails(
         40,
         64
       ),
+      pinnedBadges: sanitizeStringList(
+        updates.gamification.pinnedBadges || [],
+        6,
+        64
+      ),
     };
   }
 

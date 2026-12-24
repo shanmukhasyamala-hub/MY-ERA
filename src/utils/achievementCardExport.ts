@@ -1,9 +1,5 @@
 import type { ThemeConfig } from '../types';
-import {
-  extractDailyBadgeUrl,
-  extractThemeBadgeUrl,
-  getDailyBadgeLookup,
-} from './badgeSheetSlicer';
+import { extractThemeBadgeUrl } from './badgeSheetSlicer';
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -73,30 +69,33 @@ function triggerCanvasPngDownload(canvas: HTMLCanvasElement, filename: string) {
   document.body.removeChild(link);
 }
 
-export function slugifyBadgeTitle(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'achievement';
+export function slugifyPart(text: string): string {
+  return (
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'badge'
+  );
 }
 
 export interface SingleAchievementCardParams {
   badgeSrc: string;
   title: string;
   subtitle?: string;
+  requirement: string;
   description: string;
   categoryLabel: string;
   xpReward: number;
   unlockedDate: string;
   theme: ThemeConfig;
-  slug: string;
+  badgeSlug: string;
   ownerName?: string;
 }
 
 /**
- * Renders a crisp 2x Retina shareable single-achievement PNG card (1080×1350)
- * styled with the active theme's palette & typography, exact badge artwork,
- * title, unlock description, XP earned, unlock date, and MY ERA watermark footer.
+ * Renders a crisp 2x high-resolution single-image PNG card (1080×1350) using the
+ * exact cropped active-theme badge image plus the active theme's background color,
+ * borders, and typography. Saves as MY-ERA-<badge-slug>-<theme-slug>.png.
  */
 export async function downloadSingleAchievementPng(
   params: SingleAchievementCardParams
@@ -105,12 +104,13 @@ export async function downloadSingleAchievementPng(
     badgeSrc,
     title,
     subtitle,
+    requirement,
     description,
     categoryLabel,
     xpReward,
     unlockedDate,
     theme,
-    slug,
+    badgeSlug,
     ownerName,
   } = params;
 
@@ -130,19 +130,19 @@ export async function downloadSingleAchievementPng(
   const bodyFont = theme.fonts.body || 'Inter, system-ui, sans-serif';
   const monoFont = theme.fonts.mono || 'monospace';
 
-  // 1. Rich theme-adaptive canvas backdrop
+  // 1. Active theme canvas backdrop
   ctx.fillStyle = p.canvas;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle radial glow behind the medallion
-  const glow = ctx.createRadialGradient(width / 2, 470, 40, width / 2, 470, 430);
+  // Subtle ambient halo behind the badge
+  const glow = ctx.createRadialGradient(width / 2, 465, 40, width / 2, 465, 430);
   glow.addColorStop(0, p.accentSoft);
   glow.addColorStop(0.55, p.isDark ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.28)');
   glow.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle geometric dot grid texture
+  // Subtle geometric dot pattern
   ctx.fillStyle = p.isDark ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.04)';
   for (let gx = 48; gx < width; gx += 36) {
     for (let gy = 48; gy < height; gy += 36) {
@@ -189,21 +189,16 @@ export async function downloadSingleAchievementPng(
   ctx.textAlign = 'center';
   ctx.fillStyle = p.accent;
   ctx.font = `700 22px ${bodyFont}`;
-  ctx.fillText(
-    `${theme.name.toUpperCase()}  ·  ${categoryLabel.toUpperCase()}`,
-    width / 2,
-    cardY + 92
-  );
+  ctx.fillText(categoryLabel.toUpperCase(), width / 2, cardY + 90);
 
   ctx.fillStyle = p.textMuted;
   ctx.font = `600 18px ${monoFont}`;
-  ctx.fillText('OFFICIAL COLLECTIBLE ACHIEVEMENT', width / 2, cardY + 128);
+  ctx.fillText(`${theme.name.toUpperCase()}  ·  COLLECTIBLE ACHIEVEMENT`, width / 2, cardY + 126);
 
-  // 4. Medallion Showcase Pedestal + Exact Cropped Badge Artwork
-  const centerY = 475;
+  // 4. Medallion Showcase Pedestal + Exact Cropped Badge Artwork (Unchanged)
+  const centerY = 465;
   const ringR = 204;
 
-  // Outer soft halo ring
   ctx.beginPath();
   ctx.arc(width / 2, centerY, ringR + 18, 0, Math.PI * 2);
   ctx.fillStyle = p.surfaceAlt;
@@ -212,7 +207,6 @@ export async function downloadSingleAchievementPng(
   ctx.strokeStyle = p.borderStrong;
   ctx.stroke();
 
-  // Accent inner ring
   ctx.beginPath();
   ctx.arc(width / 2, centerY, ringR - 6, 0, Math.PI * 2);
   ctx.strokeStyle = p.accent;
@@ -223,7 +217,7 @@ export async function downloadSingleAchievementPng(
 
   const badgeImg = await loadImage(badgeSrc);
   if (badgeImg) {
-    const drawSize = 338;
+    const drawSize = 350;
     ctx.save();
     ctx.shadowColor = p.isDark ? 'rgba(0,0,0,0.6)' : 'rgba(15,23,42,0.22)';
     ctx.shadowBlur = 24;
@@ -242,34 +236,38 @@ export async function downloadSingleAchievementPng(
   ctx.fillStyle = p.textPrimary;
   ctx.font = `700 54px ${displayFont}`;
   const titleLines = wrapTextLines(ctx, title, cardW - 140, 2);
-  let cursorY = 762;
+  let cursorY = 746;
   for (const line of titleLines) {
     ctx.fillText(line, width / 2, cursorY);
-    cursorY += 62;
+    cursorY += 60;
   }
 
   if (subtitle) {
     ctx.fillStyle = p.accent;
     ctx.font = `italic 600 26px ${displayFont}`;
-    ctx.fillText(`“${subtitle}”`, width / 2, cursorY + 4);
-    cursorY += 44;
+    ctx.fillText(`“${subtitle}”`, width / 2, cursorY + 2);
+    cursorY += 40;
   }
 
-  // 6. Unlock Description
+  // 6. Unlock Requirement Pill + Description
+  ctx.fillStyle = p.accent;
+  ctx.font = `700 21px ${monoFont}`;
+  ctx.fillText(`UNLOCKED: ${requirement}`, width / 2, cursorY + 12);
+  cursorY += 50;
+
   ctx.fillStyle = p.textSecondary;
-  ctx.font = `500 26px ${bodyFont}`;
-  const descLines = wrapTextLines(ctx, description, cardW - 170, 3);
-  cursorY += 14;
+  ctx.font = `500 24px ${bodyFont}`;
+  const descLines = wrapTextLines(ctx, description, cardW - 180, 2);
   for (const line of descLines) {
     ctx.fillText(line, width / 2, cursorY);
-    cursorY += 38;
+    cursorY += 36;
   }
 
   // 7. XP Earned & Unlock Date Stat Strip
-  const stripY = Math.max(cursorY + 34, 985);
+  const stripY = Math.max(cursorY + 24, 990);
   const stripW = cardW - 144;
   const stripX = (width - stripW) / 2;
-  const stripH = 112;
+  const stripH = 110;
 
   drawRoundedRect(ctx, stripX, stripY, stripW, stripH, 20);
   ctx.fillStyle = p.surfaceAlt;
@@ -278,7 +276,6 @@ export async function downloadSingleAchievementPng(
   ctx.strokeStyle = p.borderStrong;
   ctx.stroke();
 
-  // Vertical divider
   ctx.beginPath();
   ctx.moveTo(width / 2, stripY + 22);
   ctx.lineTo(width / 2, stripY + stripH - 22);
@@ -286,25 +283,23 @@ export async function downloadSingleAchievementPng(
   ctx.strokeStyle = p.border;
   ctx.stroke();
 
-  // Left: XP Earned
   ctx.textAlign = 'center';
   ctx.fillStyle = p.textMuted;
   ctx.font = `700 17px ${monoFont}`;
   ctx.fillText('XP EARNED', stripX + stripW * 0.25, stripY + 40);
   ctx.fillStyle = p.accent;
   ctx.font = `700 36px ${monoFont}`;
-  ctx.fillText(`+${xpReward.toLocaleString()} XP`, stripX + stripW * 0.25, stripY + 86);
+  ctx.fillText(`+${xpReward.toLocaleString()} XP`, stripX + stripW * 0.25, stripY + 85);
 
-  // Right: Unlocked Date
   ctx.fillStyle = p.textMuted;
   ctx.font = `700 17px ${monoFont}`;
   ctx.fillText('UNLOCKED ON', stripX + stripW * 0.75, stripY + 40);
   ctx.fillStyle = p.textPrimary;
   ctx.font = `700 30px ${monoFont}`;
-  ctx.fillText(unlockedDate, stripX + stripW * 0.75, stripY + 84);
+  ctx.fillText(unlockedDate, stripX + stripW * 0.75, stripY + 83);
 
-  // 8. Clean MY ERA Watermark Footer
-  const footerY = cardY + cardH - 72;
+  // 8. Clean MY ERA · <Active Theme Name> Footer
+  const footerY = cardY + cardH - 68;
   ctx.beginPath();
   ctx.moveTo(cardX + 72, footerY - 38);
   ctx.lineTo(cardX + cardW - 72, footerY - 38);
@@ -314,31 +309,29 @@ export async function downloadSingleAchievementPng(
 
   ctx.textAlign = 'left';
   ctx.fillStyle = p.textPrimary;
-  ctx.font = `800 28px ${displayFont}`;
-  ctx.fillText('MY ERA', cardX + 72, footerY + 6);
+  ctx.font = `800 26px ${displayFont}`;
+  ctx.fillText(`MY ERA · ${theme.name}`, cardX + 72, footerY + 6);
 
   ctx.fillStyle = p.textMuted;
   ctx.font = `500 18px ${bodyFont}`;
   ctx.fillText(
-    ownerName ? `Earned by ${ownerName}` : 'Personal Life Operating System',
+    ownerName ? `Earned by ${ownerName}` : 'Every Moment. Every Goal. Every Version of You.',
     cardX + 72,
     footerY + 34
   );
 
   ctx.textAlign = 'right';
   ctx.fillStyle = p.accent;
-  ctx.font = `700 20px ${monoFont}`;
-  ctx.fillText(theme.name, cardX + cardW - 72, footerY + 6);
-  ctx.fillStyle = p.textMuted;
-  ctx.font = `500 17px ${bodyFont}`;
-  ctx.fillText('Every Moment. Every Goal. Every Version of You.', cardX + cardW - 72, footerY + 34);
+  ctx.font = `700 19px ${monoFont}`;
+  ctx.fillText(unlockedDate, cardX + cardW - 72, footerY + 6);
 
-  const filename = `MY-ERA-${slug}.png`;
+  const themeSlug = slugifyPart(theme.name);
+  const filename = `MY-ERA-${slugifyPart(badgeSlug)}-${themeSlug}.png`;
   triggerCanvasPngDownload(canvas, filename);
   return filename;
 }
 
-export interface AchievementSummaryPosterParams {
+export interface AllEarnedBadgesPosterParams {
   theme: ThemeConfig;
   year: number;
   level: number;
@@ -348,25 +341,20 @@ export interface AchievementSummaryPosterParams {
   unlockedThemeBadges: Array<{
     slotIndex: number;
     title: string;
+    criteria: string;
     xpReward: number;
     unlockedDate: string;
   }>;
   totalThemeBadges: number;
-  unlockedDailyDays: number[];
-  hallOfErasYears: Array<{
-    year: number;
-    activeDays: number;
-    earnedBadgeCount: number;
-  }>;
+  hallOfErasCount: number;
 }
 
 /**
- * Renders a crisp high-resolution Full Achievement Summary poster PNG containing
- * the user's progress stats, unlocked theme badges artwork grid, recent daily badges,
- * Hall of Eras summary, and MY ERA watermark footer.
+ * Exports a crisp single-page high-resolution PNG poster of all unlocked badges
+ * in the active theme using their exact cropped artwork.
  */
-export async function downloadAchievementSummaryPosterPng(
-  params: AchievementSummaryPosterParams
+export async function downloadAllEarnedBadgesPosterPng(
+  params: AllEarnedBadgesPosterParams
 ): Promise<string> {
   const {
     theme,
@@ -377,20 +365,17 @@ export async function downloadAchievementSummaryPosterPng(
     ownerName,
     unlockedThemeBadges,
     totalThemeBadges,
-    unlockedDailyDays,
-    hallOfErasYears,
+    hallOfErasCount,
   } = params;
 
   const cols = 4;
   const badgeRows = Math.max(1, Math.ceil(unlockedThemeBadges.length / cols));
-  const showDailyStrip = unlockedDailyDays.length > 0;
   const width = 1440;
   const headerBlockH = 380;
-  const badgeTileH = 225;
-  const badgeGridH = unlockedThemeBadges.length > 0 ? badgeRows * badgeTileH + 80 : 180;
-  const dailyStripH = showDailyStrip ? 210 : 0;
+  const badgeTileH = 240;
+  const badgeGridH = unlockedThemeBadges.length > 0 ? badgeRows * badgeTileH + 80 : 190;
   const footerH = 130;
-  const height = Math.max(1120, headerBlockH + badgeGridH + dailyStripH + footerH + 120);
+  const height = Math.max(960, headerBlockH + badgeGridH + footerH + 110);
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -410,7 +395,6 @@ export async function downloadAchievementSummaryPosterPng(
   ctx.fillStyle = p.canvas;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle dot grid
   ctx.fillStyle = p.isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.035)';
   for (let gx = 40; gx < width; gx += 40) {
     for (let gy = 40; gy < height; gy += 40) {
@@ -451,7 +435,7 @@ export async function downloadAchievementSummaryPosterPng(
   ctx.fillStyle = p.accent;
   ctx.font = `700 22px ${bodyFont}`;
   ctx.fillText(
-    `${theme.name.toUpperCase()}  ·  ${year} ACHIEVEMENT SHOWCASE`,
+    `${theme.name.toUpperCase()}  ·  ${year} EARNED ACHIEVEMENTS`,
     cardX + 64,
     cardY + 86
   );
@@ -473,22 +457,23 @@ export async function downloadAchievementSummaryPosterPng(
   );
 
   // 4 Stat Cards
+  const earnedBadgeXp = unlockedThemeBadges.reduce((s, b) => s + b.xpReward, 0);
   const stats = [
     {
-      label: 'THEME BADGES',
+      label: 'EARNED BADGES',
       value: `${unlockedThemeBadges.length} / ${totalThemeBadges}`,
     },
     {
-      label: `${year} DAILY BADGES`,
-      value: `${unlockedDailyDays.length} / 366`,
+      label: 'BADGE XP VALUE',
+      value: `${earnedBadgeXp.toLocaleString()} XP`,
     },
     {
       label: 'TOTAL LIFE XP',
       value: `${totalXp.toLocaleString()} XP`,
     },
     {
-      label: 'ERAS ARCHIVED',
-      value: `${Math.max(1, hallOfErasYears.length)} ${hallOfErasYears.length === 1 ? 'Year' : 'Years'}`,
+      label: 'HALL OF ERAS',
+      value: `${Math.max(1, hallOfErasCount)} ${hallOfErasCount === 1 ? 'Year' : 'Years'}`,
     },
   ];
 
@@ -511,25 +496,25 @@ export async function downloadAchievementSummaryPosterPng(
     ctx.font = `700 15px ${monoFont}`;
     ctx.fillText(st.label, sx + 22, statY + 38);
 
-    ctx.fillStyle = idx === 2 ? p.accent : p.textPrimary;
+    ctx.fillStyle = idx === 1 || idx === 2 ? p.accent : p.textPrimary;
     ctx.font = `700 30px ${monoFont}`;
     ctx.fillText(st.value, sx + 22, statY + 80);
   });
 
-  // Section 1: Unlocked Theme Achievement Badges
+  // Earned Theme Badges Grid
   let yCursor = statY + statH + 54;
   ctx.textAlign = 'left';
   ctx.fillStyle = p.textPrimary;
   ctx.font = `700 28px ${displayFont}`;
   ctx.fillText(
-    `Unlocked ${theme.name} Badges (${unlockedThemeBadges.length})`,
+    `${theme.name} Collectible Badges (${unlockedThemeBadges.length} Earned)`,
     cardX + 64,
     yCursor
   );
-  yCursor += 26;
+  yCursor += 28;
 
   if (unlockedThemeBadges.length === 0) {
-    drawRoundedRect(ctx, cardX + 64, yCursor, cardW - 128, 120, 20);
+    drawRoundedRect(ctx, cardX + 64, yCursor, cardW - 128, 124, 20);
     ctx.fillStyle = p.surfaceAlt;
     ctx.fill();
     ctx.strokeStyle = p.border;
@@ -541,11 +526,9 @@ export async function downloadAchievementSummaryPosterPng(
     ctx.fillText(
       'Your trophy shelf is ready — complete quests, habits, or pin dreams to earn your first badge!',
       width / 2,
-      yCursor + 68
+      yCursor + 70
     );
-    yCursor += 150;
   } else {
-    // Load all unlocked badge images concurrently
     const loadedImgs = await Promise.all(
       unlockedThemeBadges.map(async (b) => {
         const url = await extractThemeBadgeUrl(theme.id, b.slotIndex);
@@ -572,75 +555,27 @@ export async function downloadAchievementSummaryPosterPng(
 
       const img = loadedImgs[i];
       if (img) {
-        const iconSize = 104;
-        ctx.drawImage(img, tx + (tileW - iconSize) / 2, ty + 16, iconSize, iconSize);
+        const iconSize = 114;
+        ctx.drawImage(img, tx + (tileW - iconSize) / 2, ty + 14, iconSize, iconSize);
       }
 
       ctx.textAlign = 'center';
       ctx.fillStyle = p.textPrimary;
       ctx.font = `700 19px ${bodyFont}`;
-      const shortTitle = b.title.length > 23 ? `${b.title.slice(0, 21)}…` : b.title;
-      ctx.fillText(shortTitle, tx + tileW / 2, ty + 148);
+      const shortTitle = b.title.length > 24 ? `${b.title.slice(0, 22)}…` : b.title;
+      ctx.fillText(shortTitle, tx + tileW / 2, ty + 154);
 
       ctx.fillStyle = p.accent;
       ctx.font = `700 16px ${monoFont}`;
-      ctx.fillText(`+${b.xpReward.toLocaleString()} XP`, tx + tileW / 2, ty + 176);
+      ctx.fillText(`+${b.xpReward.toLocaleString()} XP`, tx + tileW / 2, ty + 180);
 
       ctx.fillStyle = p.textMuted;
       ctx.font = `500 13px ${monoFont}`;
-      ctx.fillText(b.unlockedDate, tx + tileW / 2, ty + 196);
-    });
-
-    yCursor += badgeRows * badgeTileH + 22;
-  }
-
-  // Section 2: Recent Daily Calendar Badges Strip
-  if (showDailyStrip) {
-    ctx.textAlign = 'left';
-    ctx.fillStyle = p.textPrimary;
-    ctx.font = `700 24px ${displayFont}`;
-    ctx.fillText(
-      `366-Day Calendar Highlights (${unlockedDailyDays.length} days unlocked in ${year})`,
-      cardX + 64,
-      yCursor + 12
-    );
-
-    const recentDays = unlockedDailyDays.slice(-12);
-    const dailyImgs = await Promise.all(
-      recentDays.map(async (doy) => {
-        const url = await extractDailyBadgeUrl(doy);
-        return loadImage(url);
-      })
-    );
-
-    const stripTop = yCursor + 34;
-    const itemW = Math.floor((cardW - 128 - 11 * 12) / 12);
-    recentDays.forEach((doy, i) => {
-      const ix = cardX + 64 + i * (itemW + 12);
-      drawRoundedRect(ctx, ix, stripTop, itemW, 118, 14);
-      ctx.fillStyle = p.surfaceAlt;
-      ctx.fill();
-      ctx.strokeStyle = p.border;
-      ctx.stroke();
-
-      const img = dailyImgs[i];
-      if (img) {
-        const sz = Math.min(68, itemW - 14);
-        ctx.drawImage(img, ix + (itemW - sz) / 2, stripTop + 10, sz, sz);
-      }
-
-      const lookup = getDailyBadgeLookup(doy);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = p.textPrimary;
-      ctx.font = `700 13px ${monoFont}`;
-      ctx.fillText(`Day ${doy}`, ix + itemW / 2, stripTop + 94);
-      ctx.fillStyle = p.textMuted;
-      ctx.font = `500 11px ${bodyFont}`;
-      ctx.fillText(`${lookup.monthName.slice(0, 3)} ${lookup.dayOfMonth}`, ix + itemW / 2, stripTop + 110);
+      ctx.fillText(b.unlockedDate, tx + tileW / 2, ty + 202);
     });
   }
 
-  // Footer Watermark
+  // Footer Watermark: MY ERA · <Active Theme Name>
   const footerY = cardY + cardH - 58;
   ctx.beginPath();
   ctx.moveTo(cardX + 64, footerY - 38);
@@ -652,7 +587,7 @@ export async function downloadAchievementSummaryPosterPng(
   ctx.textAlign = 'left';
   ctx.fillStyle = p.textPrimary;
   ctx.font = `800 28px ${displayFont}`;
-  ctx.fillText('MY ERA', cardX + 64, footerY + 4);
+  ctx.fillText(`MY ERA · ${theme.name}`, cardX + 64, footerY + 4);
 
   ctx.fillStyle = p.textMuted;
   ctx.font = `500 17px ${bodyFont}`;
@@ -662,7 +597,7 @@ export async function downloadAchievementSummaryPosterPng(
   ctx.fillStyle = p.accent;
   ctx.font = `700 19px ${monoFont}`;
   ctx.fillText(
-    `${theme.name} · Generated ${new Date().toLocaleDateString('en-US', {
+    `Generated ${new Date().toLocaleDateString('en-US', {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
@@ -671,7 +606,8 @@ export async function downloadAchievementSummaryPosterPng(
     footerY + 4
   );
 
-  const filename = `MY-ERA-Achievement-Summary-${year}.png`;
+  const themeSlug = slugifyPart(theme.name);
+  const filename = `MY-ERA-all-earned-${themeSlug}-${year}.png`;
   triggerCanvasPngDownload(canvas, filename);
   return filename;
 }

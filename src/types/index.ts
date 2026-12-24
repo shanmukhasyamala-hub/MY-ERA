@@ -224,6 +224,7 @@ export interface UserProfile {
 export interface UserGamificationState {
   claimedMissionKeys: string[];
   equippedDecorations: string[];
+  pinnedBadges?: string[];
 }
 
 export type DreamCategory =

@@ -95,6 +95,41 @@ export const BADGE_GROUP_LABELS: Record<BadgeGroupId, string> = {
   'annual-specials': 'Feel-Good & Annual Specials',
 };
 
+export interface OfficialAchievementMeta {
+  id: string;
+  slotIndex: number;
+  title: string;
+  xpReward: number;
+  group: BadgeGroupId;
+}
+
+export const OFFICIAL_ACHIEVEMENT_META: OfficialAchievementMeta[] = [
+  { id: '7-day-spark', slotIndex: 0, title: '7-Day Spark', xpReward: 250, group: 'weekly-monthly' },
+  { id: 'two-week-rhythm', slotIndex: 1, title: 'Two-Week Rhythm', xpReward: 400, group: 'weekly-monthly' },
+  { id: 'monthly-anchor', slotIndex: 2, title: 'Monthly Anchor', xpReward: 750, group: 'weekly-monthly' },
+  { id: 'weekend-warrior', slotIndex: 3, title: 'Weekend Warrior', xpReward: 200, group: 'weekly-monthly' },
+  { id: 'first-pin-placed', slotIndex: 4, title: 'First Pin Placed', xpReward: 100, group: 'vision-dreams' },
+  { id: 'custom-sticker-creator', slotIndex: 5, title: 'Custom Sticker Creator', xpReward: 150, group: 'vision-dreams' },
+  { id: 'board-architect', slotIndex: 6, title: 'Board Architect', xpReward: 300, group: 'vision-dreams' },
+  { id: 'dream-realized', slotIndex: 7, title: 'Dream Realized', xpReward: 1000, group: 'vision-dreams' },
+  { id: 'deep-work-diver', slotIndex: 8, title: 'Deep Work Diver', xpReward: 200, group: 'focus-study' },
+  { id: 'exam-mode-ready', slotIndex: 9, title: 'Exam Mode Ready', xpReward: 500, group: 'focus-study' },
+  { id: 'builder-shipper', slotIndex: 10, title: 'Builder & Shipper', xpReward: 1000, group: 'focus-study' },
+  { id: 'early-bird', slotIndex: 11, title: 'Early Bird', xpReward: 150, group: 'focus-study' },
+  { id: 'voice-keeper', slotIndex: 12, title: 'Voice Keeper', xpReward: 150, group: 'brain-memories' },
+  { id: 'era-chronicler', slotIndex: 13, title: 'Era Chronicler', xpReward: 300, group: 'brain-memories' },
+  { id: 'secret-vault-writer', slotIndex: 14, title: 'Secret Vault Writer', xpReward: 250, group: 'brain-memories' },
+  { id: 'pdf-time-capsule', slotIndex: 15, title: 'PDF Time Capsule', xpReward: 150, group: 'brain-memories' },
+  { id: 'hydration-hero', slotIndex: 16, title: 'Hydration Hero', xpReward: 200, group: 'wellness-money' },
+  { id: 'balanced-era', slotIndex: 17, title: 'Balanced Era', xpReward: 300, group: 'wellness-money' },
+  { id: 'smart-saver', slotIndex: 18, title: 'Smart Saver', xpReward: 300, group: 'wellness-money' },
+  { id: 'budget-boss', slotIndex: 19, title: 'Budget Boss', xpReward: 500, group: 'wellness-money' },
+  { id: 'gentle-reset', slotIndex: 20, title: 'Gentle Reset', xpReward: 200, group: 'annual-specials' },
+  { id: 'all-universe-collector', slotIndex: 21, title: 'All-Universe Collector', xpReward: 1200, group: 'annual-specials' },
+  { id: 'annual-era-keeper', slotIndex: 22, title: 'Annual Era Keeper', xpReward: 2500, group: 'annual-specials' },
+  { id: 'day-366-grand-master', slotIndex: 23, title: 'Day 366 · Grand Master', xpReward: 10000, group: 'annual-specials' },
+];
+
 const LEVEL_TITLES = [
   'New Dawn',
   'Steady Spark',
@@ -1367,8 +1402,8 @@ export function evaluateGamificationSnapshot(inputs: GamificationInputs) {
       category: 'Annual Specials',
       xpReward: 10000,
       annualReset: true,
-      description: 'Completed the ultimate 366-day calendar milestone. You Have Done Well.',
-      criteria: `Complete all 366 daily badges in ${currentYear}`,
+      description: 'Completed a full year of dedication across MY ERA. You Have Done Well.',
+      criteria: `Complete 366 active days in ${currentYear}`,
       progress: Math.min(366, activeDaysThisYear.length),
       target: 366,
       unlocked: activeDaysThisYear.length >= 366,

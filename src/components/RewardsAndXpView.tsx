@@ -1,9 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
-  Calendar,
   Check,
-  Crown,
   Download,
   Flame,
   History,
@@ -11,6 +9,7 @@ import {
   Loader2,
   Lock,
   Pin,
+  PinOff,
   Sparkles,
   Trophy,
 } from 'lucide-react';
@@ -23,27 +22,21 @@ import { UNIVERSE_LIST, getThemeConfig } from '../themes/themeConfig';
 import {
   BADGE_GROUP_LABELS,
   evaluateGamificationSnapshot,
-  formatFriendlyDate,
   markPdfTimeCapsuleExported,
   type AchievementBadge,
   type BadgeGroupId,
   type MissionChallengeItem,
 } from '../services/gamificationCatalog';
 import {
-  QUARTER_GRID_CONFIGS,
-  extractDailyBadgeUrl,
   extractThemeBadgeUrl,
-  getDailyBadgeLookup,
-  prewarmQuarterDailyBadges,
   prewarmThemeBadges,
-  type BadgeQuarterId,
 } from '../utils/badgeSheetSlicer';
 import {
-  downloadAchievementSummaryPosterPng,
+  downloadAllEarnedBadgesPosterPng,
   downloadSingleAchievementPng,
-  slugifyBadgeTitle,
+  slugifyPart,
 } from '../utils/achievementCardExport';
-import { DailyBadgeImage, ThemeBadgeImage } from './SheetBadgeImage';
+import { ThemeBadgeImage } from './SheetBadgeImage';
 import { CollectibleSymbol } from './CollectibleSymbol';
 import type { UniverseId, WorkspaceView } from '../types';
 
@@ -54,7 +47,16 @@ interface RewardsAndXpViewProps {
 }
 
 type RewardsTab = 'missions' | 'badges' | 'collectibles';
-type BadgeSubTab = 'daily' | 'weekly-monthly' | 'milestones' | 'hall-of-eras';
+type BadgeSubTab = 'all' | 'weekly-monthly' | 'milestones' | 'hall-of-eras';
+
+const ALL_BADGE_GROUPS: BadgeGroupId[] = [
+  'weekly-monthly',
+  'vision-dreams',
+  'focus-study',
+  'brain-memories',
+  'wellness-money',
+  'annual-specials',
+];
 
 const MILESTONE_GROUPS: BadgeGroupId[] = [
   'vision-dreams',
@@ -64,26 +66,19 @@ const MILESTONE_GROUPS: BadgeGroupId[] = [
   'annual-specials',
 ];
 
-const QUARTER_TABS: Array<{ id: BadgeQuarterId; shortLabel: string; range: string }> = [
-  { id: 'q1', shortLabel: 'Q1', range: 'Jan – Mar' },
-  { id: 'q2', shortLabel: 'Q2', range: 'Apr – Jun' },
-  { id: 'q3', shortLabel: 'Q3', range: 'Jul – Sep' },
-  { id: 'q4', shortLabel: 'Q4', range: 'Oct – Dec' },
-];
-
-function getQuarterForDay(dayOfYear: number): BadgeQuarterId {
-  if (dayOfYear <= 91) return 'q1';
-  if (dayOfYear <= 182) return 'q2';
-  if (dayOfYear <= 274) return 'q3';
-  return 'q4';
-}
-
 export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
   cardClass,
   buttonClass,
   onNavigate,
 }) => {
-  const { profile, goals, habits, claimMissionReward, toggleEquippedDecoration } = useAuth();
+  const {
+    profile,
+    goals,
+    habits,
+    claimMissionReward,
+    toggleEquippedDecoration,
+    togglePinnedBadge,
+  } = useAuth();
   const { theme, playThemeTapSound, triggerWow, notify } = useTheme();
   const {
     todayKey,
@@ -98,14 +93,14 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
   const { unifiedTransactions } = useFinanceData();
 
   const [tab, setTab] = useState<RewardsTab>('badges');
-  const [badgeSubTab, setBadgeSubTab] = useState<BadgeSubTab>('milestones');
+  const [badgeSubTab, setBadgeSubTab] = useState<BadgeSubTab>('all');
   const [badgeFilter, setBadgeFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
-  const [selectedQuarter, setSelectedQuarter] = useState<BadgeQuarterId>('q1');
   const [collectibleScope, setCollectibleScope] = useState<'active' | UniverseId>('active');
   const [claimingKey, setClaimingKey] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [pinningBadgeId, setPinningBadgeId] = useState<string | null>(null);
   const [downloadingBadgeId, setDownloadingBadgeId] = useState<string | null>(null);
-  const [downloadingSummary, setDownloadingSummary] = useState(false);
+  const [downloadingAllEarned, setDownloadingAllEarned] = useState(false);
   const [exportRefreshTick, setExportRefreshTick] = useState(0);
 
   const snapshot = useMemo(
@@ -147,28 +142,16 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
     ]
   );
 
-  // Sync default quarter to today's actual quarter on mount
-  useEffect(() => {
-    setSelectedQuarter(getQuarterForDay(snapshot.currentDayOfYear));
-  }, [snapshot.currentDayOfYear]);
-
-  // Prewarm active theme's 24 official badge cutouts
+  // Prewarm active theme's 24 official high-res badge cutouts whenever theme changes
   useEffect(() => {
     if (tab === 'badges') {
       prewarmThemeBadges(theme.id);
     }
   }, [tab, theme.id]);
 
-  // Prewarm selected quarter's daily badges when viewing the 366-Day Calendar
-  useEffect(() => {
-    if (tab === 'badges' && badgeSubTab === 'daily') {
-      prewarmQuarterDailyBadges(selectedQuarter);
-    }
-  }, [tab, badgeSubTab, selectedQuarter]);
-
-  const activeDaySet = useMemo(
-    () => new Set<number>(snapshot.activeDaysThisYear),
-    [snapshot.activeDaysThisYear]
+  const pinnedBadgeSet = useMemo(
+    () => new Set<string>(profile?.gamification?.pinnedBadges || []),
+    [profile?.gamification?.pinnedBadges]
   );
 
   const weeklyMonthlyBadges = useMemo(
@@ -176,21 +159,24 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
     [snapshot.badges]
   );
 
-  const milestoneGroups = useMemo(() => {
-    return MILESTONE_GROUPS.map((groupId) => {
-      const items = snapshot.badges.filter((b) => {
-        if (b.group !== groupId) return false;
-        if (badgeFilter === 'unlocked') return b.unlocked;
-        if (badgeFilter === 'locked') return !b.unlocked;
-        return true;
-      });
-      return {
-        groupId,
-        label: BADGE_GROUP_LABELS[groupId],
-        items,
-      };
-    }).filter((g) => g.items.length > 0);
-  }, [snapshot.badges, badgeFilter]);
+  const groupedBadges = useMemo(() => {
+    const groupOrder = badgeSubTab === 'milestones' ? MILESTONE_GROUPS : ALL_BADGE_GROUPS;
+    return groupOrder
+      .map((groupId) => {
+        const items = snapshot.badges.filter((b) => {
+          if (b.group !== groupId) return false;
+          if (badgeFilter === 'unlocked') return b.unlocked;
+          if (badgeFilter === 'locked') return !b.unlocked;
+          return true;
+        });
+        return {
+          groupId,
+          label: BADGE_GROUP_LABELS[groupId],
+          items,
+        };
+      })
+      .filter((g) => g.items.length > 0);
+  }, [snapshot.badges, badgeSubTab, badgeFilter]);
 
   const visibleCollectibles = useMemo(() => {
     const targetUniverse = collectibleScope === 'active' ? theme.id : collectibleScope;
@@ -219,6 +205,17 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
     }
   };
 
+  const handleTogglePinBadge = async (badge: AchievementBadge) => {
+    if (!badge.unlocked || pinningBadgeId) return;
+    playThemeTapSound();
+    setPinningBadgeId(badge.id);
+    try {
+      await togglePinnedBadge(badge.id, badge.title);
+    } finally {
+      setPinningBadgeId(null);
+    }
+  };
+
   const handleDownloadThemeBadge = async (badge: AchievementBadge) => {
     if (!badge.unlocked || downloadingBadgeId) return;
     playThemeTapSound();
@@ -229,12 +226,13 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
         badgeSrc,
         title: badge.title,
         subtitle: badge.subtitle,
+        requirement: badge.criteria,
         description: badge.description,
         categoryLabel: badge.groupLabel,
         xpReward: badge.xpReward,
         unlockedDate: badge.unlockedDate,
         theme,
-        slug: slugifyBadgeTitle(badge.title),
+        badgeSlug: slugifyPart(badge.title),
         ownerName: profile?.displayName,
       });
       markPdfTimeCapsuleExported(profile?.uid, todayKey);
@@ -251,63 +249,22 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
     }
   };
 
-  const handleDownloadDailyBadge = async (dayOfYear: number) => {
-    const key = `daily-${dayOfYear}`;
-    if (!activeDaySet.has(dayOfYear) || downloadingBadgeId) return;
+  const handleDownloadAllEarned = async () => {
+    if (downloadingAllEarned) return;
     playThemeTapSound();
-    setDownloadingBadgeId(key);
-    try {
-      const lookup = getDailyBadgeLookup(dayOfYear);
-      const badgeSrc = await extractDailyBadgeUrl(dayOfYear);
-      const monthStr = String(lookup.monthIndex + 1).padStart(2, '0');
-      const dayStr = String(lookup.dayOfMonth).padStart(2, '0');
-      const unlockedDate = formatFriendlyDate(`${snapshot.currentYear}-${monthStr}-${dayStr}`);
-
-      const filename = await downloadSingleAchievementPng({
-        badgeSrc,
-        title: lookup.isGrandMaster
-          ? 'Day 366 · Grand Master'
-          : `Day ${dayOfYear} · ${lookup.monthName} ${lookup.dayOfMonth}`,
-        subtitle: lookup.isGrandMaster ? 'You Have Done Well' : `${snapshot.currentYear} Daily Calendar`,
-        description: lookup.isGrandMaster
-          ? 'Completed the ultimate 366-day MY ERA annual journey. Archived forever in your Hall of Eras.'
-          : `Showed up for your personal era on ${lookup.monthName} ${lookup.dayOfMonth}, ${snapshot.currentYear}.`,
-        categoryLabel: `366-Day Calendar · ${lookup.monthName}`,
-        xpReward: lookup.isGrandMaster ? 10000 : 25,
-        unlockedDate,
-        theme,
-        slug: lookup.isGrandMaster ? 'day-366-grand-master' : `day-${dayOfYear}-${snapshot.currentYear}`,
-        ownerName: profile?.displayName,
-      });
-      markPdfTimeCapsuleExported(profile?.uid, todayKey);
-      setExportRefreshTick((n) => n + 1);
-      notify('Daily badge card downloaded', filename, 'success');
-    } catch (err) {
-      notify(
-        'Could not export daily badge',
-        err instanceof Error ? err.message : 'Please try again.',
-        'danger'
-      );
-    } finally {
-      setDownloadingBadgeId(null);
-    }
-  };
-
-  const handleDownloadFullSummary = async () => {
-    if (downloadingSummary) return;
-    playThemeTapSound();
-    setDownloadingSummary(true);
+    setDownloadingAllEarned(true);
     try {
       const unlockedBadges = snapshot.badges
         .filter((b) => b.unlocked)
         .map((b) => ({
           slotIndex: b.slotIndex,
           title: b.title,
+          criteria: b.criteria,
           xpReward: b.xpReward,
           unlockedDate: b.unlockedDate,
         }));
 
-      const filename = await downloadAchievementSummaryPosterPng({
+      const filename = await downloadAllEarnedBadgesPosterPng({
         theme,
         year: snapshot.currentYear,
         level: snapshot.levelInfo.level,
@@ -316,30 +273,27 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
         ownerName: profile?.displayName,
         unlockedThemeBadges: unlockedBadges,
         totalThemeBadges: snapshot.badges.length,
-        unlockedDailyDays: snapshot.activeDaysThisYear,
-        hallOfErasYears: snapshot.hallOfEras.map((y) => ({
-          year: y.year,
-          activeDays: y.activeDays.length,
-          earnedBadgeCount: y.earnedBadges.length,
-        })),
+        hallOfErasCount: snapshot.hallOfEras.length,
       });
       markPdfTimeCapsuleExported(profile?.uid, todayKey);
       setExportRefreshTick((n) => n + 1);
-      notify('Full Achievement Summary downloaded', filename, 'success');
+      notify('Earned badges poster downloaded', filename, 'success');
     } catch (err) {
       notify(
-        'Could not export summary poster',
+        'Could not export earned badges poster',
         err instanceof Error ? err.message : 'Please try again.',
         'danger'
       );
     } finally {
-      setDownloadingSummary(false);
+      setDownloadingAllEarned(false);
     }
   };
 
   const renderBadgeCard = (badge: AchievementBadge) => {
     const pct = Math.min(100, Math.round((badge.progress / Math.max(1, badge.target)) * 100));
     const isDownloading = downloadingBadgeId === badge.id;
+    const isPinned = pinnedBadgeSet.has(badge.id);
+    const isPinning = pinningBadgeId === badge.id;
 
     return (
       <article
@@ -383,10 +337,10 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
             </span>
           </div>
 
-          {/* Exact Cropped Theme Badge Artwork */}
+          {/* Exact Cropped High-Res Theme Badge Artwork (Zero SVG Redraws) */}
           <div className="flex flex-col items-center text-center gap-2 pt-1">
             <div
-              className="w-24 h-24 rounded-2xl flex items-center justify-center relative"
+              className="w-28 h-28 rounded-2xl flex items-center justify-center relative"
               style={{
                 backgroundColor: badge.unlocked ? 'var(--era-surface-alt)' : 'var(--era-canvas)',
                 border: badge.unlocked
@@ -398,7 +352,7 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
                 universeId={theme.id}
                 slotIndex={badge.slotIndex}
                 alt={`${badge.title} — ${theme.name} achievement badge`}
-                size={84}
+                size={96}
                 locked={!badge.unlocked}
               />
             </div>
@@ -423,7 +377,7 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
           </div>
         </div>
 
-        {/* Progress + Download Achievement Action */}
+        {/* Progress + Pin to Home & Download Achievement Controls */}
         <div className="space-y-2.5 pt-2.5 border-t" style={{ borderColor: 'var(--era-border)' }}>
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -449,24 +403,50 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
           </div>
 
           {badge.unlocked && (
-            <button
-              type="button"
-              disabled={Boolean(downloadingBadgeId)}
-              onClick={() => void handleDownloadThemeBadge(badge)}
-              className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold whitespace-nowrap disabled:opacity-60 ${buttonClass}`}
-              style={{
-                backgroundColor: 'var(--era-accent)',
-                color: 'var(--era-accent-text)',
-                borderRadius: 'var(--era-radius-button)',
-              }}
-            >
-              {isDownloading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              {isDownloading ? 'Creating PNG...' : 'Download Achievement'}
-            </button>
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                disabled={Boolean(pinningBadgeId)}
+                onClick={() => void handleTogglePinBadge(badge)}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold whitespace-nowrap disabled:opacity-60 transition-colors"
+                style={{
+                  backgroundColor: isPinned ? 'var(--era-accent-soft)' : 'var(--era-surface-alt)',
+                  color: isPinned ? 'var(--era-accent)' : 'var(--era-text-primary)',
+                  border: isPinned
+                    ? '1.5px solid var(--era-accent)'
+                    : '1px solid var(--era-border-strong)',
+                  borderRadius: 'var(--era-radius-button)',
+                }}
+              >
+                {isPinning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : isPinned ? (
+                  <PinOff className="w-3.5 h-3.5" />
+                ) : (
+                  <Pin className="w-3.5 h-3.5" />
+                )}
+                {isPinned ? 'Pinned on Home' : 'Pin to Home'}
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(downloadingBadgeId)}
+                onClick={() => void handleDownloadThemeBadge(badge)}
+                className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold whitespace-nowrap disabled:opacity-60 ${buttonClass}`}
+                style={{
+                  backgroundColor: 'var(--era-accent)',
+                  color: 'var(--era-accent-text)',
+                  borderRadius: 'var(--era-radius-button)',
+                }}
+              >
+                {isDownloading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                {isDownloading ? 'Creating PNG...' : 'Download Achievement'}
+              </button>
+            </div>
           )}
         </div>
       </article>
@@ -474,7 +454,6 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
   };
 
   const xpNeeded = snapshot.levelInfo.xpForNext - snapshot.levelInfo.xpInLevel;
-  const currentQuarterCfg = QUARTER_GRID_CONFIGS[selectedQuarter];
 
   return (
     <div className="space-y-6">
@@ -496,15 +475,16 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
             </h1>
             <p className="text-sm max-w-2xl" style={{ color: 'var(--era-text-secondary)' }}>
               Every task, habit, class log, medication dose, study session, and goal milestone
-              adds permanent Life XP. Missing a day never subtracts XP or resets your progress.
+              adds permanent Life XP. Pin up to 6 earned badges to MY HOME or download them in your
+              active theme.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              disabled={downloadingSummary}
-              onClick={() => void handleDownloadFullSummary()}
+              disabled={downloadingAllEarned}
+              onClick={() => void handleDownloadAllEarned()}
               className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap disabled:opacity-60 ${buttonClass}`}
               style={{
                 backgroundColor: 'var(--era-surface-alt)',
@@ -513,12 +493,12 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
                 borderRadius: 'var(--era-radius-button)',
               }}
             >
-              {downloadingSummary ? (
+              {downloadingAllEarned ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <ImageDown className="w-4 h-4" />
               )}
-              {downloadingSummary ? 'Generating Poster...' : 'Download Full Summary'}
+              {downloadingAllEarned ? 'Generating Poster...' : 'Download All Earned'}
             </button>
 
             <button
@@ -577,7 +557,7 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
         >
           <div>
             <p className="text-xs" style={{ color: 'var(--era-text-muted)' }}>
-              Theme Badges ({theme.name})
+              Earned Badges ({theme.name})
             </p>
             <p className="text-xl font-bold era-mono tabular-nums mt-0.5">
               {snapshot.unlockedBadgeCount} / {snapshot.badges.length}
@@ -585,10 +565,10 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
           </div>
           <div>
             <p className="text-xs" style={{ color: 'var(--era-text-muted)' }}>
-              {snapshot.currentYear} Daily Calendar
+              Pinned on MY HOME
             </p>
             <p className="text-xl font-bold era-mono tabular-nums mt-0.5">
-              {snapshot.activeDaysThisYear.length} / 366
+              {pinnedBadgeSet.size} / 6
             </p>
           </div>
           <div>
@@ -601,10 +581,11 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
           </div>
           <div>
             <p className="text-xs" style={{ color: 'var(--era-text-muted)' }}>
-              Pinned Collectibles
+              Hall of Eras
             </p>
             <p className="text-xl font-bold era-mono tabular-nums mt-0.5">
-              {snapshot.equippedActiveCollectibles.length} / {snapshot.activeUniverseCollectibles.length}
+              {snapshot.hallOfEras.length}{' '}
+              {snapshot.hallOfEras.length === 1 ? 'Era' : 'Eras'}
             </p>
           </div>
         </div>
@@ -901,7 +882,7 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
         </div>
       )}
 
-      {/* TAB 2: OFFICIAL COLLECTIBLE ACHIEVEMENT BADGES (10 THEMES + 366-DAY CALENDAR + HALL OF ERAS) */}
+      {/* TAB 2: OFFICIAL COLLECTIBLE ACHIEVEMENT BADGES (EXACT 10 THEME SHEETS ONLY) */}
       {tab === 'badges' && (
         <div className="space-y-5">
           {/* Sub-Navigation Bar */}
@@ -918,7 +899,7 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
             >
               {(
                 [
-                  { id: 'daily', label: 'Daily (366-Day Calendar)', icon: Calendar },
+                  { id: 'all', label: 'All Badges (24)', icon: Award },
                   { id: 'weekly-monthly', label: 'Weekly & Monthly', icon: Flame },
                   { id: 'milestones', label: 'Milestones', icon: Trophy },
                   { id: 'hall-of-eras', label: 'Hall of Eras', icon: History },
@@ -950,7 +931,7 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
               })}
             </div>
 
-            {badgeSubTab === 'milestones' && (
+            {(badgeSubTab === 'all' || badgeSubTab === 'milestones') && (
               <div
                 className="inline-flex p-1 gap-1 self-start md:self-auto"
                 style={{
@@ -984,160 +965,7 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
             )}
           </div>
 
-          {/* SUB-TAB A: 366-DAY DAILY BADGE CALENDAR (Q1 - Q4) */}
-          {badgeSubTab === 'daily' && (
-            <div className="space-y-5">
-              {/* Calendar Banner & Quarter Switcher */}
-              <div
-                className={`p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${cardClass}`}
-                style={{
-                  backgroundColor: 'var(--era-surface)',
-                  borderRadius: 'var(--era-radius-card)',
-                }}
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Crown className="w-4 h-4" style={{ color: 'var(--era-accent)' }} />
-                    <h2 className="text-lg font-bold era-display">
-                      {snapshot.currentYear} · 366-Day Collectible Calendar
-                    </h2>
-                  </div>
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--era-text-secondary)' }}>
-                    Every active day unlocks a unique collectible badge. Resets cleanly on January 1
-                    and archives your earned year into the <strong>Hall of Eras</strong>. Click any
-                    unlocked day to download its shareable PNG card.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  {QUARTER_TABS.map((q) => {
-                    const active = selectedQuarter === q.id;
-                    return (
-                      <button
-                        key={q.id}
-                        type="button"
-                        onClick={() => {
-                          playThemeTapSound();
-                          setSelectedQuarter(q.id);
-                        }}
-                        className="px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap"
-                        style={{
-                          backgroundColor: active ? 'var(--era-accent)' : 'var(--era-surface-alt)',
-                          color: active ? 'var(--era-accent-text)' : 'var(--era-text-primary)',
-                          border: '1px solid var(--era-border-strong)',
-                          borderRadius: 'var(--era-radius-button)',
-                        }}
-                      >
-                        <span className="font-bold">{q.shortLabel}</span>{' '}
-                        <span className="opacity-80">({q.range})</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 3 Months in Selected Quarter */}
-              <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-                {currentQuarterCfg.months.map((month) => {
-                  const days = Array.from({ length: month.days }, (_, i) => ({
-                    dayOfMonth: i + 1,
-                    dayOfYear: month.startDayOfYear + i,
-                  }));
-                  const earnedInMonth = days.filter((d) => activeDaySet.has(d.dayOfYear)).length;
-
-                  return (
-                    <section
-                      key={month.name}
-                      className={`p-4 space-y-3 ${cardClass}`}
-                      style={{
-                        backgroundColor: 'var(--era-surface)',
-                        borderRadius: 'var(--era-radius-card)',
-                      }}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h3 className="text-base font-bold era-display">{month.name}</h3>
-                          <p className="text-[11px]" style={{ color: 'var(--era-text-muted)' }}>
-                            {month.themesLabel}
-                          </p>
-                        </div>
-                        <span
-                          className="text-xs font-bold era-mono tabular-nums"
-                          style={{ color: 'var(--era-accent)' }}
-                        >
-                          {earnedInMonth}/{month.days}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-7 gap-1.5">
-                        {days.map(({ dayOfMonth, dayOfYear }) => {
-                          const unlocked = activeDaySet.has(dayOfYear);
-                          const isToday = dayOfYear === snapshot.currentDayOfYear;
-                          const isGrandMaster = dayOfYear === 366;
-                          const isDownloading = downloadingBadgeId === `daily-${dayOfYear}`;
-
-                          return (
-                            <button
-                              key={dayOfYear}
-                              type="button"
-                              disabled={!unlocked || Boolean(downloadingBadgeId)}
-                              onClick={() => void handleDownloadDailyBadge(dayOfYear)}
-                              title={
-                                unlocked
-                                  ? `Day ${dayOfYear} (${month.name} ${dayOfMonth}) — Click to download PNG`
-                                  : `Day ${dayOfYear} (${month.name} ${dayOfMonth}) — Locked`
-                              }
-                              className="group relative flex flex-col items-center justify-between p-1.5 rounded-lg transition-transform hover:scale-105 disabled:hover:scale-100"
-                              style={{
-                                backgroundColor: isGrandMaster
-                                  ? 'var(--era-accent-soft)'
-                                  : unlocked
-                                  ? 'var(--era-surface-alt)'
-                                  : 'var(--era-canvas)',
-                                border: isToday
-                                  ? '2px solid var(--era-accent)'
-                                  : unlocked
-                                  ? '1px solid var(--era-border-strong)'
-                                  : '1px solid var(--era-border)',
-                                cursor: unlocked ? 'pointer' : 'default',
-                              }}
-                            >
-                              <DailyBadgeImage
-                                dayOfYear={dayOfYear}
-                                alt={`Day ${dayOfYear} collectible badge`}
-                                size={36}
-                                locked={!unlocked}
-                              />
-                              <span
-                                className="text-[9px] font-bold era-mono tabular-nums mt-0.5 leading-none"
-                                style={{
-                                  color: unlocked
-                                    ? 'var(--era-text-primary)'
-                                    : 'var(--era-text-muted)',
-                                }}
-                              >
-                                {isDownloading ? '...' : `D${dayOfYear}`}
-                              </span>
-                              {unlocked && (
-                                <span
-                                  className="absolute top-0.5 right-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
-                                  style={{ color: 'var(--era-accent)' }}
-                                >
-                                  <Download className="w-2.5 h-2.5" />
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* SUB-TAB B: WEEKLY & MONTHLY STREAKS */}
+          {/* SUB-TAB A: WEEKLY & MONTHLY STREAKS */}
           {badgeSubTab === 'weekly-monthly' && (
             <div className="space-y-4">
               <div
@@ -1152,8 +980,8 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
                     {theme.name} · Weekly &amp; Monthly Streaks
                   </h2>
                   <p className="text-xs mt-0.5" style={{ color: 'var(--era-text-secondary)' }}>
-                    Resets annually on January 1 — all earned streak badges are safely archived in
-                    your Hall of Eras.
+                    Resets cleanly on January 1 each year — all past-year earned streak badges are
+                    permanently archived in your Hall of Eras.
                   </p>
                 </div>
                 <span className="text-xs font-bold era-mono tabular-nums" style={{ color: 'var(--era-accent)' }}>
@@ -1167,10 +995,10 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
             </div>
           )}
 
-          {/* SUB-TAB C: MILESTONES (ALL 5 OFFICIAL PANELS) */}
-          {badgeSubTab === 'milestones' && (
+          {/* SUB-TAB B: ALL BADGES (24) OR MILESTONES (5 PANELS) */}
+          {(badgeSubTab === 'all' || badgeSubTab === 'milestones') && (
             <div className="space-y-6">
-              {milestoneGroups.length === 0 ? (
+              {groupedBadges.length === 0 ? (
                 <div
                   className={`p-8 text-center space-y-2 ${cardClass}`}
                   style={{
@@ -1179,16 +1007,23 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
                   }}
                 >
                   <Award className="w-8 h-8 mx-auto" style={{ color: 'var(--era-text-muted)' }} />
-                  <p className="text-sm font-semibold">No milestone badges match this filter</p>
+                  <p className="text-sm font-semibold">No badges match this filter yet</p>
                   <p className="text-xs" style={{ color: 'var(--era-text-muted)' }}>
                     Switch to All to see clear criteria for every collectible badge in {theme.name}.
                   </p>
                 </div>
               ) : (
-                milestoneGroups.map((group) => (
+                groupedBadges.map((group) => (
                   <section key={group.groupId} className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-base font-bold era-display">{group.label}</h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-base font-bold era-display">{group.label}</h2>
+                        {group.groupId === 'weekly-monthly' && (
+                          <p className="text-[11px]" style={{ color: 'var(--era-text-muted)' }}>
+                            Resets annually on Jan 1 into your Hall of Eras
+                          </p>
+                        )}
+                      </div>
                       <span
                         className="text-xs font-semibold era-mono tabular-nums"
                         style={{ color: 'var(--era-text-muted)' }}
@@ -1205,7 +1040,7 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
             </div>
           )}
 
-          {/* SUB-TAB D: HALL OF ERAS (ANNUAL ROLLOVER ARCHIVE + DOWNLOAD FULL SUMMARY) */}
+          {/* SUB-TAB C: HALL OF ERAS (ANNUAL ROLLOVER ARCHIVE + DOWNLOAD ALL EARNED) */}
           {badgeSubTab === 'hall-of-eras' && (
             <div className="space-y-5">
               <div
@@ -1218,16 +1053,16 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
                 <div className="space-y-1">
                   <h2 className="text-lg font-bold era-display">Hall of Eras · Permanent Archive</h2>
                   <p className="text-xs max-w-2xl leading-relaxed" style={{ color: 'var(--era-text-secondary)' }}>
-                    Every January 1, your 366-Day Calendar and annual streak badges roll over cleanly
-                    so you can begin a fresh era — while every past year’s earned badges and daily
-                    counts remain preserved here forever.
+                    Every January 1, your Weekly &amp; Monthly Streak badges roll over cleanly so
+                    you can begin a fresh era — while every past year’s earned badges remain
+                    archived here forever in your active theme’s artwork.
                   </p>
                 </div>
 
                 <button
                   type="button"
-                  disabled={downloadingSummary}
-                  onClick={() => void handleDownloadFullSummary()}
+                  disabled={downloadingAllEarned}
+                  onClick={() => void handleDownloadAllEarned()}
                   className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-60 ${buttonClass}`}
                   style={{
                     backgroundColor: 'var(--era-accent)',
@@ -1235,14 +1070,12 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
                     borderRadius: 'var(--era-radius-button)',
                   }}
                 >
-                  {downloadingSummary ? (
+                  {downloadingAllEarned ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
                     <ImageDown className="w-4 h-4" />
                   )}
-                  {downloadingSummary
-                    ? 'Generating Poster...'
-                    : 'Download Full Achievement Summary'}
+                  {downloadingAllEarned ? 'Generating Poster...' : 'Download All Earned'}
                 </button>
               </div>
 
@@ -1255,14 +1088,16 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
                     borderRadius: 'var(--era-radius-card)',
                   }}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b" style={{ borderColor: 'var(--era-border)' }}>
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b"
+                    style={{ borderColor: 'var(--era-border)' }}
+                  >
                     <div>
                       <h3 className="text-lg font-bold era-display">
                         Era {era.year} {era.isCurrentYear ? '· Active Year' : '· Archived'}
                       </h3>
                       <p className="text-xs" style={{ color: 'var(--era-text-muted)' }}>
-                        {era.activeDays.length} / 366 Daily Calendar Badges ·{' '}
-                        {era.earnedBadges.length} Collectible Badges ·{' '}
+                        {era.earnedBadges.length} Collectible Badges Earned ·{' '}
                         {era.totalBadgeXp.toLocaleString()} Badge XP
                       </p>
                     </div>
@@ -1278,6 +1113,7 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
                       {era.earnedBadges.map((eb) => {
                         const liveBadge = snapshot.badges.find((b) => b.id === eb.id);
                         const isDownloading = downloadingBadgeId === eb.id;
+                        const isPinned = pinnedBadgeSet.has(eb.id);
                         return (
                           <div
                             key={`${era.year}-${eb.id}`}
@@ -1291,7 +1127,7 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
                               universeId={theme.id}
                               slotIndex={eb.slotIndex}
                               alt={eb.title}
-                              size={64}
+                              size={72}
                             />
                             <div>
                               <p className="text-xs font-bold leading-snug">{eb.title}</p>
@@ -1306,24 +1142,50 @@ export const RewardsAndXpView: React.FC<RewardsAndXpViewProps> = ({
                               </p>
                             </div>
                             {liveBadge && (
-                              <button
-                                type="button"
-                                disabled={Boolean(downloadingBadgeId)}
-                                onClick={() => void handleDownloadThemeBadge(liveBadge)}
-                                className="w-full inline-flex items-center justify-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-md"
-                                style={{
-                                  backgroundColor: 'var(--era-surface)',
-                                  color: 'var(--era-text-primary)',
-                                  border: '1px solid var(--era-border-strong)',
-                                }}
-                              >
-                                {isDownloading ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <Download className="w-3 h-3" />
-                                )}
-                                PNG
-                              </button>
+                              <div className="w-full flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(pinningBadgeId)}
+                                  onClick={() => void handleTogglePinBadge(liveBadge)}
+                                  title={isPinned ? 'Unpin from Home' : 'Pin to Home'}
+                                  className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-1 text-[10px] font-semibold rounded-md"
+                                  style={{
+                                    backgroundColor: isPinned
+                                      ? 'var(--era-accent-soft)'
+                                      : 'var(--era-surface)',
+                                    color: isPinned
+                                      ? 'var(--era-accent)'
+                                      : 'var(--era-text-primary)',
+                                    border: '1px solid var(--era-border-strong)',
+                                  }}
+                                >
+                                  {isPinned ? (
+                                    <PinOff className="w-3 h-3" />
+                                  ) : (
+                                    <Pin className="w-3 h-3" />
+                                  )}
+                                  {isPinned ? 'Pinned' : 'Pin'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(downloadingBadgeId)}
+                                  onClick={() => void handleDownloadThemeBadge(liveBadge)}
+                                  title="Download PNG card"
+                                  className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-1 text-[10px] font-semibold rounded-md"
+                                  style={{
+                                    backgroundColor: 'var(--era-surface)',
+                                    color: 'var(--era-text-primary)',
+                                    border: '1px solid var(--era-border-strong)',
+                                  }}
+                                >
+                                  {isDownloading ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Download className="w-3 h-3" />
+                                  )}
+                                  PNG
+                                </button>
+                              </div>
                             )}
                           </div>
                         );
