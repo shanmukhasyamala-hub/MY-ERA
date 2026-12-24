@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Check,
+  Heart,
   ImagePlus,
   Loader2,
+  Palette,
   Pencil,
   Scissors,
   Search,
@@ -28,18 +30,33 @@ import {
   UNIVERSE_DISPLAY_ORDER,
 } from './visionBoardStickers';
 import {
+  ALL_EMOTION_STICKERS,
   ALL_SHEET_STICKERS,
+  EMOTION_STICKERS_BY_UNIVERSE,
   SHEET_STICKERS_BY_UNIVERSE,
+  prewarmEmotionStickers,
   prewarmSheetStickers,
+  type EmotionSheetStickerDef,
+  type EmotionStickerCategory,
   type SheetStickerDef,
 } from '../utils/stickerSheetSlicer';
 import { SheetStickerImage } from './SheetStickerImage';
+import { EmotionStickerImage } from './EmotionStickerImage';
+import { CustomStickerCreatorModal } from './CustomStickerCreatorModal';
 import {
   renderPhotoToDieCutDataUrl,
   renderSubjectCutoutSticker,
 } from '../utils/customStickerCutout';
 
-type DrawerTab = 'stickers' | 'badges' | 'emoji' | 'custom';
+type DrawerTab = 'stickers' | 'emotions' | 'badges' | 'emoji' | 'custom';
+
+const EMOTION_CATEGORY_TABS: Array<{ id: EmotionStickerCategory | 'all'; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'emotions', label: 'Emotions & Moods' },
+  { id: 'milestones', label: 'Milestones' },
+  { id: 'life', label: 'Life & Activities' },
+  { id: 'banners', label: 'Banners & Accents' },
+];
 
 const DIE_CUT_SHAPES: Array<{ id: DieCutShape; label: string }> = [
   { id: 'rounded', label: 'Rounded' },
@@ -62,10 +79,11 @@ export interface VisionStickerDrawerProps {
   cardClass: string;
   onClose: () => void;
   onAddSheetSticker: (def: SheetStickerDef) => void;
+  onAddEmotionSticker: (def: EmotionSheetStickerDef) => void;
   onAddThemeSticker: (stickerId: string, themeId: UniverseId) => void;
   onAddBadge: (badgeUniverseId: UniverseId) => void;
   onAddEmojiSticker: (emoji: string, withBacking: boolean) => void;
-  onCreateCustomSticker: (asset: CustomStickerAsset) => void;
+  onCreateCustomSticker: (asset: CustomStickerAsset, dropImmediately?: boolean) => void;
   onReuseCustomSticker: (asset: CustomStickerAsset) => void;
   onDeleteCustomSticker: (assetId: string) => void;
 }
@@ -77,6 +95,7 @@ export const VisionStickerDrawer: React.FC<VisionStickerDrawerProps> = ({
   cardClass,
   onClose,
   onAddSheetSticker,
+  onAddEmotionSticker,
   onAddThemeSticker,
   onAddBadge,
   onAddEmojiSticker,
@@ -86,7 +105,9 @@ export const VisionStickerDrawer: React.FC<VisionStickerDrawerProps> = ({
 }) => {
   const [tab, setTab] = useState<DrawerTab>('stickers');
   const [browseUniverse, setBrowseUniverse] = useState<UniverseId | 'all'>(activeUniverseId);
+  const [emotionCategory, setEmotionCategory] = useState<EmotionStickerCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [creatorOpen, setCreatorOpen] = useState(false);
 
   // Emoji creator state
   const [emojiInput, setEmojiInput] = useState('');
@@ -116,12 +137,24 @@ export const VisionStickerDrawer: React.FC<VisionStickerDrawerProps> = ({
 
   // Prewarm visible exact sheet stickers whenever drawer opens or universe changes
   useEffect(() => {
-    if (!open || tab !== 'stickers') return;
-    const ids =
-      browseUniverse === 'all'
-        ? SHEET_STICKERS_BY_UNIVERSE[activeUniverseId].map((s) => s.id)
-        : (SHEET_STICKERS_BY_UNIVERSE[browseUniverse] || []).map((s) => s.id);
-    prewarmSheetStickers(ids);
+    if (!open) return;
+    if (tab === 'stickers') {
+      const ids =
+        browseUniverse === 'all'
+          ? SHEET_STICKERS_BY_UNIVERSE[activeUniverseId].map((s) => s.id)
+          : (SHEET_STICKERS_BY_UNIVERSE[browseUniverse] || []).map((s) => s.id);
+      prewarmSheetStickers(ids);
+    } else if (tab === 'emotions') {
+      const target =
+        browseUniverse === 'all'
+          ? EMOTION_STICKERS_BY_UNIVERSE[activeUniverseId]
+            ? activeUniverseId
+            : 'pastel-scrapbook'
+          : EMOTION_STICKERS_BY_UNIVERSE[browseUniverse]
+            ? browseUniverse
+            : 'pastel-scrapbook';
+      prewarmEmotionStickers(target, 90);
+    }
   }, [open, tab, browseUniverse, activeUniverseId]);
 
   // Regenerate live preview whenever image, cutoutMode, or shape changes
@@ -231,6 +264,30 @@ export const VisionStickerDrawer: React.FC<VisionStickerDrawerProps> = ({
     );
   }, [browseUniverse, searchQuery]);
 
+  // Filtered NEW Ultimate Emotion & Life Memory Stickers (exact pixel-perfect art!)
+  const filteredEmotionStickers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    let pool: EmotionSheetStickerDef[];
+    if (q.length > 0 || browseUniverse === 'all') {
+      pool = ALL_EMOTION_STICKERS;
+    } else {
+      const byTheme = EMOTION_STICKERS_BY_UNIVERSE[browseUniverse];
+      pool = byTheme && byTheme.length > 0 ? byTheme : ALL_EMOTION_STICKERS;
+    }
+
+    if (emotionCategory !== 'all') {
+      pool = pool.filter((s) => s.category === emotionCategory);
+    }
+
+    if (!q) return pool;
+    return pool.filter(
+      (s) =>
+        s.label.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q) ||
+        s.universeId.replace(/-/g, ' ').includes(q)
+    );
+  }, [browseUniverse, emotionCategory, searchQuery]);
+
   const orderedBadges = useMemo(() => {
     return [...OFFICIAL_ENAMEL_BADGES].sort((a, b) => {
       if (a.universeId === activeUniverseId) return -1;
@@ -336,7 +393,21 @@ export const VisionStickerDrawer: React.FC<VisionStickerDrawerProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCreatorOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-opacity hover:opacity-90"
+            style={{
+              backgroundColor: 'var(--era-surface-alt)',
+              color: 'var(--era-accent)',
+              border: '1.5px solid var(--era-accent)',
+              borderRadius: 'var(--era-radius-button)',
+            }}
+          >
+            <Palette className="w-3.5 h-3.5" />
+            Create Your Own Sticker
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -377,6 +448,7 @@ export const VisionStickerDrawer: React.FC<VisionStickerDrawerProps> = ({
         {(
           [
             { id: 'stickers', label: `Theme Stickers (${totalStickerCount})`, icon: Sparkles },
+            { id: 'emotions', label: `Emotions & Life (${ALL_EMOTION_STICKERS.length})`, icon: Heart },
             { id: 'badges', label: 'Enamel Badges (10)', icon: Award },
             { id: 'emoji', label: 'Emoji Sticker', icon: Smile },
             { id: 'custom', label: `My Stickers (${customStickers.length})`, icon: ImagePlus },
@@ -626,6 +698,188 @@ export const VisionStickerDrawer: React.FC<VisionStickerDrawerProps> = ({
                 style={{ color: 'var(--era-text-muted)' }}
               >
                 No stickers match “{searchQuery}”. Try another keyword or switch to Emoji Sticker!
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 1B: ULTIMATE EMOTION & LIFE MEMORY STICKERS (EXACT PIXEL-PERFECT SHEETS) */}
+      {tab === 'emotions' && (
+        <div className="space-y-3">
+          <div className="flex flex-col md:flex-row gap-2.5 items-stretch md:items-center justify-between">
+            <div className="relative flex-1 max-w-sm">
+              <Search
+                className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                style={{ color: 'var(--era-text-muted)' }}
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search moods, milestones, life (joy, study, grateful, banner...)"
+                className="w-full pl-8 pr-8 py-1.5 text-xs outline-none"
+                style={{
+                  backgroundColor: 'var(--era-surface-alt)',
+                  color: 'var(--era-text-primary)',
+                  border: '1px solid var(--era-border-strong)',
+                  borderRadius: 'var(--era-radius-input)',
+                }}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2"
+                  style={{ color: 'var(--era-text-muted)' }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Theme Switcher */}
+            <div className="flex items-center gap-1 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setBrowseUniverse(activeUniverseId);
+                }}
+                className="px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                style={{
+                  backgroundColor:
+                    browseUniverse === activeUniverseId && !searchQuery
+                      ? 'var(--era-accent-soft)'
+                      : 'var(--era-surface-alt)',
+                  color:
+                    browseUniverse === activeUniverseId && !searchQuery
+                      ? 'var(--era-accent)'
+                      : 'var(--era-text-secondary)',
+                  border: '1px solid var(--era-border)',
+                  borderRadius: 'var(--era-radius-button)',
+                }}
+              >
+                Active Theme
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setBrowseUniverse('all');
+                }}
+                className="px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                style={{
+                  backgroundColor:
+                    browseUniverse === 'all' && !searchQuery
+                      ? 'var(--era-accent-soft)'
+                      : 'var(--era-surface-alt)',
+                  color:
+                    browseUniverse === 'all' && !searchQuery
+                      ? 'var(--era-accent)'
+                      : 'var(--era-text-secondary)',
+                  border: '1px solid var(--era-border)',
+                  borderRadius: 'var(--era-radius-button)',
+                }}
+              >
+                All Themes
+              </button>
+              {UNIVERSE_DISPLAY_ORDER.filter(
+                (u) => u.id !== activeUniverseId && Boolean(EMOTION_STICKERS_BY_UNIVERSE[u.id]?.length)
+              ).map((u) => {
+                const selected = browseUniverse === u.id && !searchQuery;
+                return (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setBrowseUniverse(u.id);
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: selected
+                        ? 'var(--era-accent-soft)'
+                        : 'var(--era-surface-alt)',
+                      color: selected ? 'var(--era-accent)' : 'var(--era-text-secondary)',
+                      border: '1px solid var(--era-border)',
+                      borderRadius: 'var(--era-radius-button)',
+                    }}
+                  >
+                    {u.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4 Category Filter Pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {EMOTION_CATEGORY_TABS.map((cat) => {
+              const active = emotionCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setEmotionCategory(cat.id)}
+                  className="px-2.5 py-1 text-[11px] font-semibold transition-colors"
+                  style={{
+                    backgroundColor: active ? 'var(--era-accent)' : 'var(--era-surface-alt)',
+                    color: active ? 'var(--era-accent-text)' : 'var(--era-text-secondary)',
+                    border: '1px solid var(--era-border-strong)',
+                    borderRadius: 'var(--era-radius-button)',
+                  }}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
+            <span className="ml-auto text-[11px] font-semibold" style={{ color: 'var(--era-text-muted)' }}>
+              {filteredEmotionStickers.length} stickers
+            </span>
+          </div>
+
+          {/* Sticker Grid */}
+          <div
+            className="max-h-80 overflow-y-auto pr-1.5 p-2.5 rounded-xl"
+            style={{
+              backgroundColor: 'var(--era-surface-alt)',
+              border: '1px solid var(--era-border)',
+            }}
+          >
+            {filteredEmotionStickers.length > 0 ? (
+              <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 gap-2">
+                {filteredEmotionStickers.map((def) => (
+                  <button
+                    key={def.id}
+                    type="button"
+                    onClick={() => onAddEmotionSticker(def)}
+                    title={`Drop "${def.label}" onto Vision Board`}
+                    className="group flex flex-col items-center justify-center p-2 rounded-lg transition-transform hover:-translate-y-0.5 hover:scale-105"
+                    style={{
+                      backgroundColor: 'var(--era-surface)',
+                      border: '1px solid var(--era-border)',
+                    }}
+                  >
+                    <div className="h-14 w-full flex items-center justify-center">
+                      <EmotionStickerImage
+                        stickerId={def.id}
+                        className="w-14 h-14 max-w-[56px] max-h-[56px]"
+                      />
+                    </div>
+                    <span
+                      className="mt-1 text-[10px] font-semibold text-center leading-tight line-clamp-1 w-full"
+                      style={{ color: 'var(--era-text-secondary)' }}
+                    >
+                      {def.label}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="py-8 text-center text-xs" style={{ color: 'var(--era-text-muted)' }}>
+                No emotion or life stickers match “{searchQuery}”.
               </div>
             )}
           </div>
@@ -1065,6 +1319,16 @@ export const VisionStickerDrawer: React.FC<VisionStickerDrawerProps> = ({
           </div>
         </div>
       )}
+
+      {/* Custom Sticker Creator Modal (Shapes, Symbols, Colors & Captions) */}
+      <CustomStickerCreatorModal
+        open={creatorOpen}
+        onClose={() => setCreatorOpen(false)}
+        onSaveSticker={(asset, dropImmediately) => {
+          onCreateCustomSticker(asset, dropImmediately);
+          setTab('custom');
+        }}
+      />
     </div>
   );
 };

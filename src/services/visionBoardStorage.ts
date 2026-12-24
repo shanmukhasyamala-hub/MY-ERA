@@ -2,30 +2,45 @@ import { collection, deleteDoc, doc, getDocs, setDoc } from 'firebase/firestore'
 import { db } from './firebase';
 import type { UniverseId } from '../types';
 import type { VisionCardStyle } from '../components/visionBoardThemes';
+import type { BoardFontStyle } from '../components/BoardFormatToolbar';
+import type { BoardVideoSourceType } from './boardMediaService';
 
 export type DieCutShape = 'rounded' | 'circle' | 'heart' | 'star' | 'scalloped';
 export type StickerCutoutMode = 'keep-bg' | 'remove-bg';
-export type CaptionFontStyle = 'handwritten' | 'serif' | 'sans' | 'mono';
+export type CaptionFontStyle = 'handwritten' | 'serif' | 'sans' | 'mono' | 'bold';
 
 export interface DreamCanvasLayout {
   x: number;
   y: number;
   rotation: number;
+  scale?: number;
   zIndex: number;
   cardStyle?: VisionCardStyle;
 }
 
 export interface CanvasStickerItem {
   id: string;
-  kind: 'sheet-sticker' | 'theme-sticker' | 'emoji' | 'custom-photo' | 'badge';
+  kind:
+    | 'sheet-sticker'
+    | 'emotion-sticker'
+    | 'theme-sticker'
+    | 'emoji'
+    | 'custom-photo'
+    | 'badge'
+    | 'text-box'
+    | 'video';
   x: number;
   y: number;
   rotation: number;
   zIndex: number;
   scale: number;
+  width?: number;
+  height?: number;
   // For 'sheet-sticker'
   sheetId?: 'sheet-1' | 'sheet-2';
   sheetStickerId?: string;
+  // For 'emotion-sticker'
+  emotionStickerId?: string;
   // For 'theme-sticker'
   stickerId?: string;
   themeId?: UniverseId;
@@ -43,6 +58,18 @@ export interface CanvasStickerItem {
   caption?: string;
   captionFont?: CaptionFontStyle;
   captionColor?: string;
+  // For free 'text-box' (persisted in Firestore)
+  text?: string;
+  color?: string;
+  fontSize?: number;
+  fontFamily?: BoardFontStyle;
+  bgColor?: string;
+  // For 'video' (persisted in Firestore with type: 'video', src, width, height, etc.)
+  src?: string;
+  videoSourceType?: BoardVideoSourceType;
+  posterUrl?: string;
+  youtubeId?: string;
+  title?: string;
 }
 
 export interface CustomStickerAsset {
@@ -76,7 +103,8 @@ export function loadVisionBoardLocal(uid: string): VisionBoardCanvasState {
     if (!raw) return { ...EMPTY_STATE };
     const parsed = JSON.parse(raw) as Partial<VisionBoardCanvasState>;
     return {
-      dreamLayouts: parsed.dreamLayouts && typeof parsed.dreamLayouts === 'object' ? parsed.dreamLayouts : {},
+      dreamLayouts:
+        parsed.dreamLayouts && typeof parsed.dreamLayouts === 'object' ? parsed.dreamLayouts : {},
       items: Array.isArray(parsed.items) ? parsed.items : [],
       customStickers: Array.isArray(parsed.customStickers) ? parsed.customStickers : [],
     };
@@ -93,8 +121,13 @@ export function saveVisionBoardLocal(uid: string, state: VisionBoardCanvasState)
   }
 }
 
+function parseFontStyle(val: unknown): BoardFontStyle | undefined {
+  if (val === 'handwritten' || val === 'sans' || val === 'bold') return val;
+  return undefined;
+}
+
 /**
- * Hydrate freeform board layouts, placed stickers/badges, and saved custom stickers
+ * Hydrate freeform board layouts, placed stickers/badges/text-boxes/videos, and saved custom stickers
  * from Firestore `users/{uid}/vision`. Gracefully falls back to local cache if offline
  * or if Firestore rules restrict the collection.
  */
@@ -118,16 +151,20 @@ export async function fetchVisionBoardFromFirestore(
           x: Number(data.x) || 24,
           y: Number(data.y) || 24,
           rotation: Number(data.rotation) || 0,
+          scale: typeof data.scale === 'number' && data.scale > 0 ? data.scale : 1,
           zIndex: Number(data.zIndex) || 10,
           cardStyle: data.cardStyle as VisionCardStyle | undefined,
         };
       } else if (
         data.docType === 'canvas-item' &&
         (data.kind === 'sheet-sticker' ||
+          data.kind === 'emotion-sticker' ||
           data.kind === 'theme-sticker' ||
           data.kind === 'emoji' ||
           data.kind === 'custom-photo' ||
-          data.kind === 'badge')
+          data.kind === 'badge' ||
+          data.kind === 'text-box' ||
+          data.kind === 'video')
       ) {
         items.push({
           id: docSnap.id,
@@ -137,10 +174,14 @@ export async function fetchVisionBoardFromFirestore(
           rotation: Number(data.rotation) || 0,
           zIndex: Number(data.zIndex) || 20,
           scale: Number(data.scale) || 1,
+          width: typeof data.width === 'number' ? data.width : undefined,
+          height: typeof data.height === 'number' ? data.height : undefined,
           sheetId:
             data.sheetId === 'sheet-1' || data.sheetId === 'sheet-2' ? data.sheetId : undefined,
           sheetStickerId:
             typeof data.sheetStickerId === 'string' ? data.sheetStickerId : undefined,
+          emotionStickerId:
+            typeof data.emotionStickerId === 'string' ? data.emotionStickerId : undefined,
           stickerId: typeof data.stickerId === 'string' ? data.stickerId : undefined,
           themeId: data.themeId as UniverseId | undefined,
           emoji: typeof data.emoji === 'string' ? data.emoji : undefined,
@@ -156,10 +197,26 @@ export async function fetchVisionBoardFromFirestore(
             data.captionFont === 'handwritten' ||
             data.captionFont === 'serif' ||
             data.captionFont === 'sans' ||
-            data.captionFont === 'mono'
+            data.captionFont === 'mono' ||
+            data.captionFont === 'bold'
               ? data.captionFont
               : undefined,
           captionColor: typeof data.captionColor === 'string' ? data.captionColor : undefined,
+          text: typeof data.text === 'string' ? data.text : undefined,
+          color: typeof data.color === 'string' ? data.color : undefined,
+          fontSize: typeof data.fontSize === 'number' ? data.fontSize : undefined,
+          fontFamily: parseFontStyle(data.fontFamily),
+          bgColor: typeof data.bgColor === 'string' ? data.bgColor : undefined,
+          src: typeof data.src === 'string' ? data.src : undefined,
+          videoSourceType:
+            data.videoSourceType === 'upload' ||
+            data.videoSourceType === 'direct' ||
+            data.videoSourceType === 'youtube'
+              ? data.videoSourceType
+              : undefined,
+          posterUrl: typeof data.posterUrl === 'string' ? data.posterUrl : undefined,
+          youtubeId: typeof data.youtubeId === 'string' ? data.youtubeId : undefined,
+          title: typeof data.title === 'string' ? data.title : undefined,
         });
       } else if (data.docType === 'custom-sticker' && typeof data.dataUrl === 'string') {
         customStickers.push({
@@ -168,7 +225,7 @@ export async function fetchVisionBoardFromFirestore(
           shape: (data.shape as DieCutShape) || 'rounded',
           cutoutMode:
             data.cutoutMode === 'remove-bg' || data.cutoutMode === 'keep-bg'
-              ? data.cutoutMode
+              ? (data.cutoutMode as StickerCutoutMode)
               : undefined,
           dataUrl: data.dataUrl,
           createdAt: Number(data.createdAt) || Date.now(),
@@ -195,6 +252,7 @@ export async function saveDreamLayoutToFirestore(
       x: Math.round(layout.x),
       y: Math.round(layout.y),
       rotation: Number(layout.rotation.toFixed(1)),
+      scale: Number((layout.scale ?? 1).toFixed(2)),
       zIndex: Math.round(layout.zIndex),
       updatedAt: Date.now(),
     };
@@ -221,6 +279,7 @@ export async function saveCanvasItemToFirestore(
     const payload: Record<string, unknown> = {
       docType: 'canvas-item',
       kind: item.kind,
+      type: item.kind === 'video' ? 'video' : item.kind === 'text-box' ? 'text-box' : item.kind,
       x: Math.round(item.x),
       y: Math.round(item.y),
       rotation: Number(item.rotation.toFixed(1)),
@@ -228,8 +287,11 @@ export async function saveCanvasItemToFirestore(
       scale: Number(item.scale.toFixed(2)),
       updatedAt: Date.now(),
     };
+    if (typeof item.width === 'number') payload.width = Math.round(item.width);
+    if (typeof item.height === 'number') payload.height = Math.round(item.height);
     if (item.sheetId) payload.sheetId = item.sheetId;
     if (item.sheetStickerId) payload.sheetStickerId = item.sheetStickerId;
+    if (item.emotionStickerId) payload.emotionStickerId = item.emotionStickerId;
     if (item.stickerId) payload.stickerId = item.stickerId;
     if (item.themeId) payload.themeId = item.themeId;
     if (item.emoji) payload.emoji = item.emoji;
@@ -242,6 +304,16 @@ export async function saveCanvasItemToFirestore(
     if (typeof item.caption === 'string') payload.caption = item.caption;
     if (item.captionFont) payload.captionFont = item.captionFont;
     if (item.captionColor) payload.captionColor = item.captionColor;
+    if (typeof item.text === 'string') payload.text = item.text;
+    if (item.color) payload.color = item.color;
+    if (typeof item.fontSize === 'number') payload.fontSize = Math.round(item.fontSize);
+    if (item.fontFamily) payload.fontFamily = item.fontFamily;
+    if (item.bgColor) payload.bgColor = item.bgColor;
+    if (item.src) payload.src = item.src;
+    if (item.videoSourceType) payload.videoSourceType = item.videoSourceType;
+    if (item.posterUrl) payload.posterUrl = item.posterUrl;
+    if (item.youtubeId) payload.youtubeId = item.youtubeId;
+    if (typeof item.title === 'string') payload.title = item.title;
 
     await setDoc(doc(db, 'users', uid, 'vision', item.id), payload, { merge: true });
   } catch {
@@ -288,25 +360,26 @@ export async function deleteCustomStickerFromFirestore(
 }
 
 /**
- * Generates an organic staggered pinboard layout for dreams that haven't been positioned yet.
+ * Newly added dream cards start strictly straight at rotation: 0 (no automatic tilt).
  */
 export function computeDefaultDreamLayout(
   idx: number,
   canvasWidth: number
 ): DreamCanvasLayout {
-  const tilts = [-2.2, 1.8, -1.4, 2.1, -1.7, 1.3];
   const cols = canvasWidth >= 980 ? 3 : canvasWidth >= 640 ? 2 : 1;
   const cardWidth = cols === 1 ? Math.min(310, Math.max(250, canvasWidth - 44)) : 292;
-  const gapX = cols === 1 ? 0 : Math.max(24, Math.floor((canvasWidth - cols * cardWidth - 48) / (cols - 1)));
+  const gapX =
+    cols === 1
+      ? 0
+      : Math.max(24, Math.floor((canvasWidth - cols * cardWidth - 48) / (cols - 1)));
   const col = idx % cols;
   const row = Math.floor(idx / cols);
-  const jitterX = cols === 1 ? 0 : (idx % 2 === 0 ? -4 : 6);
-  const jitterY = col === 1 ? 18 : col === 2 ? 8 : 0;
 
   return {
-    x: Math.max(18, 24 + col * (cardWidth + Math.min(gapX, 54)) + jitterX),
-    y: 26 + row * 388 + jitterY,
-    rotation: tilts[idx % tilts.length],
+    x: Math.max(18, 24 + col * (cardWidth + Math.min(gapX, 54))),
+    y: 28 + row * 392,
+    rotation: 0,
+    scale: 1,
     zIndex: 10 + idx,
   };
 }

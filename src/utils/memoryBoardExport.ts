@@ -1,6 +1,11 @@
 import type { UniverseId } from '../types';
 import { markPdfTimeCapsuleExported } from '../services/gamificationCatalog';
 import type { MemoryBoardPeriod } from '../services/memoryBoardStorage';
+import {
+  captureLiveVideoSnapshots,
+  prepareClonedBoardForExport,
+  waitForExportFonts,
+} from './boardExportHelper';
 
 function getThemeFramePalette(universeId: UniverseId): {
   outerBg: string;
@@ -15,16 +20,16 @@ function getThemeFramePalette(universeId: UniverseId): {
         outerBg: '#0D1528',
         innerBorder: '#56D4FF',
         accent: '#FACC15',
-        titleColor: '#F8FAFC',
-        subtitleColor: '#94A3B8',
+        titleColor: '#FFFFFF',
+        subtitleColor: '#E2E8F0',
       };
     case 'space-odyssey':
       return {
         outerBg: '#0B1426',
         innerBorder: '#60A5FA',
         accent: '#A78BFA',
-        titleColor: '#F8FAFC',
-        subtitleColor: '#94A3B8',
+        titleColor: '#FFFFFF',
+        subtitleColor: '#E2E8F0',
       };
     case 'comic-heroes':
       return {
@@ -56,7 +61,7 @@ function getThemeFramePalette(universeId: UniverseId): {
         innerBorder: '#D9A066',
         accent: '#E07A3F',
         titleColor: '#F8EFE2',
-        subtitleColor: '#D6B898',
+        subtitleColor: '#EAD7C2',
       };
     case 'parisian-bakery':
       return {
@@ -72,7 +77,7 @@ function getThemeFramePalette(universeId: UniverseId): {
         innerBorder: '#D6A156',
         accent: '#E39A46',
         titleColor: '#F6EFE4',
-        subtitleColor: '#CBB9A4',
+        subtitleColor: '#E4D5C3',
       };
     case 'cat-mouse-chase':
       return {
@@ -94,63 +99,6 @@ function getThemeFramePalette(universeId: UniverseId): {
   }
 }
 
-function sanitizeCssColorFunctions(
-  value: string,
-  probeCtx: CanvasRenderingContext2D | null
-): string {
-  if (!probeCtx || !/oklch\(|oklab\(|color-mix\(|\blab\(|\blch\(/i.test(value)) {
-    return value;
-  }
-
-  let out = '';
-  let i = 0;
-  const regex = /(oklch|oklab|color-mix|lab|lch)\(/gi;
-
-  while (i < value.length) {
-    regex.lastIndex = i;
-    const match = regex.exec(value);
-    if (!match) {
-      out += value.slice(i);
-      break;
-    }
-    const start = match.index;
-    out += value.slice(i, start);
-
-    let depth = 0;
-    let end = start + match[0].length - 1;
-    for (let j = end; j < value.length; j++) {
-      if (value[j] === '(') depth++;
-      else if (value[j] === ')') {
-        depth--;
-        if (depth === 0) {
-          end = j;
-          break;
-        }
-      }
-    }
-
-    const token = value.slice(start, end + 1);
-    try {
-      probeCtx.clearRect(0, 0, 1, 1);
-      probeCtx.fillStyle = 'rgba(0,0,0,0)';
-      probeCtx.fillStyle = token;
-      probeCtx.fillRect(0, 0, 1, 1);
-      const data = probeCtx.getImageData(0, 0, 1, 1).data;
-      const a = data[3] / 255;
-      out +=
-        a >= 0.996
-          ? `rgb(${data[0]}, ${data[1]}, ${data[2]})`
-          : `rgba(${data[0]}, ${data[1]}, ${data[2]}, ${a.toFixed(3)})`;
-    } catch {
-      out += 'rgba(128, 128, 128, 0.25)';
-    }
-
-    i = end + 1;
-  }
-
-  return out;
-}
-
 export interface ExportMemoryBoardOptions {
   boardEl: HTMLElement;
   format: 'png' | 'pdf';
@@ -163,10 +111,10 @@ export interface ExportMemoryBoardOptions {
 }
 
 /**
- * Captures the continuous Memory Scrapbook Board at 2x scale, hides all interactive
- * UI controls ([data-export-hide="true"]), frames it with a theme-matched decorative
- * header & footer, and downloads strictly as a SINGLE-PAGE PNG or SINGLE-PAGE PDF
- * (custom jsPDF page size matching exact aspect ratio — NEVER split across pages).
+ * Captures the continuous Memory Scrapbook Board at 2x scale after fonts load,
+ * bakes solid high-contrast colors, unclips all captions/notes, replaces video
+ * cards with crisp thumbnails + play icon overlay, and downloads strictly as a
+ * SINGLE-PAGE PNG or SINGLE-PAGE PDF (never splits across pages).
  */
 export async function exportMemoryScrapbookBoard(
   options: ExportMemoryBoardOptions
@@ -174,57 +122,36 @@ export async function exportMemoryScrapbookBoard(
   const { boardEl, format, period, periodLabel, universeId, universeName, displayName, uid } =
     options;
 
+  await waitForExportFonts();
+  const videoSnapshots = captureLiveVideoSnapshots(boardEl);
+
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
     import('html2canvas'),
     import('jspdf'),
   ]);
 
-  const probeCanvas = document.createElement('canvas');
-  probeCanvas.width = 1;
-  probeCanvas.height = 1;
-  const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+  const palette = getThemeFramePalette(universeId);
 
   const capturedCanvas = await html2canvas(boardEl, {
     scale: 2,
     useCORS: true,
     allowTaint: false,
-    backgroundColor: null,
+    backgroundColor: palette.outerBg,
     logging: false,
-    ignoreElements: (el) => el.getAttribute?.('data-export-hide') === 'true',
-    onclone: (clonedDoc) => {
-      clonedDoc.querySelectorAll('[data-export-hide="true"]').forEach((node) => {
-        (node as HTMLElement).style.display = 'none';
-      });
-
-      const clonedRoot = clonedDoc.body;
-      const allEls = clonedRoot.querySelectorAll<HTMLElement>('*');
-      allEls.forEach((el) => {
-        const computed = clonedDoc.defaultView?.getComputedStyle(el);
-        if (!computed) return;
-        const props = [
-          'backgroundColor',
-          'backgroundImage',
-          'color',
-          'borderColor',
-          'borderTopColor',
-          'borderRightColor',
-          'borderBottomColor',
-          'borderLeftColor',
-          'boxShadow',
-        ] as const;
-
-        for (const prop of props) {
-          const val = computed[prop];
-          if (val && /oklch\(|oklab\(|color-mix\(|\blab\(|\blch\(/i.test(val)) {
-            el.style[prop] = sanitizeCssColorFunctions(val, probeCtx);
-          }
-        }
+    ignoreElements: (el) =>
+      el.getAttribute?.('data-export-hide') === 'true' ||
+      el.getAttribute?.('data-pdf-hide') === 'true',
+    onclone: (clonedDoc, clonedEl) => {
+      prepareClonedBoardForExport({
+        clonedDoc,
+        clonedEl,
+        universeId,
+        videoSnapshots,
       });
     },
   });
 
   // Compose decorative themed scrapbook poster canvas (at 2x Retina pixels)
-  const palette = getThemeFramePalette(universeId);
   const padX = 88;
   const headerH = 196;
   const footerH = 112;

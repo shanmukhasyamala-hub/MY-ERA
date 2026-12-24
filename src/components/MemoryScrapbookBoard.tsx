@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownToLine,
-  ArrowUpToLine,
   Award,
   Camera,
   ChevronDown,
@@ -9,21 +7,20 @@ import {
   ChevronRight,
   Download,
   FileText,
+  Film,
   ImageDown,
   Loader2,
   Maximize2,
-  Minimize2,
   Pencil,
   Plus,
-  RotateCcw,
   RotateCw,
   Sparkles,
   Stamp,
   Star,
   Sticker,
   StickyNote,
-  Trash2,
   Trophy,
+  Type,
   X,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
@@ -49,14 +46,41 @@ import {
   type MemoryCardLayout,
   type StickyNoteColor,
 } from '../services/memoryBoardStorage';
-import type { MemorySheetStickerDef, SheetStickerDef } from '../utils/stickerSheetSlicer';
+import type {
+  EmotionSheetStickerDef,
+  MemorySheetStickerDef,
+  SheetStickerDef,
+} from '../utils/stickerSheetSlicer';
 import { VisionBoardSurface } from './visionBoardThemes';
 import { MemoryStickerImage } from './MemoryStickerImage';
+import { EmotionStickerImage } from './EmotionStickerImage';
 import { SheetStickerImage } from './SheetStickerImage';
 import { DieCutSticker } from './visionBoardStickers';
 import { OFFICIAL_ENAMEL_BADGES, PremiumBadge } from './PremiumBadge';
 import { MemoryStickerDrawer } from './MemoryStickerDrawer';
+import {
+  deleteSharedCustomStickerFromFirestore,
+  fetchSharedCustomStickersFromFirestore,
+  loadSharedCustomStickersLocal,
+  mergeCustomStickerLists,
+  saveSharedCustomStickerToFirestore,
+  saveSharedCustomStickersLocal,
+} from '../services/customStickersStorage';
 import { exportMemoryScrapbookBoard } from '../utils/memoryBoardExport';
+import {
+  BoardFormatToolbar,
+  clampUnlimitedScale,
+  getBoardFontStyleCss,
+  normalizeAngle360,
+  type BoardTextFormatProps,
+} from './BoardFormatToolbar';
+import { BoardVideoCard } from './BoardVideoCard';
+import { AddBoardVideoModal } from './AddBoardVideoModal';
+import {
+  deleteLocalBoardVideoIfIdb,
+  type ProcessedBoardVideo,
+} from '../services/boardMediaService';
+import { isDarkBoardTheme } from '../utils/boardExportHelper';
 
 interface MemoryScrapbookBoardProps {
   memories: Memory[];
@@ -231,10 +255,13 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
   const [selected, setSelected] = useState<SelectedBoardEntity>(null);
   const [editingElementId, setEditingElementId] = useState<string | null>(null);
   const [stickerDrawerOpen, setStickerDrawerOpen] = useState(false);
+  const [videoModalOpen, setVideoModalOpen] = useState(false);
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<'png' | 'pdf' | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [canvasWidth, setCanvasWidth] = useState(1040);
+
+  const darkBoard = isDarkBoardTheme(theme.id);
 
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
   const downloadMenuRef = useRef<HTMLDivElement | null>(null);
@@ -358,18 +385,26 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
     };
   }, [user?.uid, scopeInfo.boardId]);
 
-  // Hydrate user's saved custom photo stickers
+  // Hydrate user's saved custom stickers (merging Memory-specific + shared users/{uid}/customStickers)
   useEffect(() => {
     const uid = user?.uid;
     if (!uid) return;
     let cancelled = false;
-    const local = loadMemoryCustomStickersLocal(uid);
-    setCustomStickers(local);
+    const localMerged = mergeCustomStickerLists(
+      loadMemoryCustomStickersLocal(uid),
+      loadSharedCustomStickersLocal(uid)
+    );
+    setCustomStickers(localMerged);
 
-    void fetchMemoryCustomStickersFromFirestore(uid).then((remote) => {
-      if (cancelled || !remote) return;
-      setCustomStickers(remote);
-      saveMemoryCustomStickersLocal(uid, remote);
+    void Promise.all([
+      fetchMemoryCustomStickersFromFirestore(uid),
+      fetchSharedCustomStickersFromFirestore(uid),
+    ]).then(([memRemote, sharedRemote]) => {
+      if (cancelled) return;
+      const merged = mergeCustomStickerLists(sharedRemote, memRemote, localMerged);
+      setCustomStickers(merged);
+      saveMemoryCustomStickersLocal(uid, merged);
+      saveSharedCustomStickersLocal(uid, merged);
     });
     return () => {
       cancelled = true;
@@ -493,7 +528,12 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
 
   const removeBoardElement = useCallback(
     (id: string) => {
+      let removedVideoSrc: string | undefined;
       setBoardState((prev) => {
+        const target = prev.elements.find((el) => el.id === id);
+        if (target?.type === 'video' && target.src) {
+          removedVideoSrc = target.src;
+        }
         const next: MemoryBoardState = {
           ...prev,
           elements: prev.elements.filter((el) => el.id !== id),
@@ -501,6 +541,9 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
         persistLocal(next);
         return next;
       });
+      if (removedVideoSrc) {
+        void deleteLocalBoardVideoIfIdb(removedVideoSrc);
+      }
       if (user?.uid) {
         void deleteMemoryElementFromFirestore(user.uid, scopeInfo.boardId, id);
       }
@@ -510,18 +553,65 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
     [persistLocal, user?.uid, scopeInfo.boardId]
   );
 
-  // Spawn center coordinates with slight organic scatter
+  // Spawn center coordinates strictly straight (0° rotation — zero automatic tilt)
   const nextSpawnCoords = (itemW = 140) => {
     const count = boardState.elements.length + scopeInfo.memories.length;
     const baseX = Math.max(28, Math.min(canvasWidth - itemW - 28, Math.round(canvasWidth * 0.38)));
     const offsetX = ((count * 53) % 240) - 110;
-    const offsetY = 48 + ((count * 67) % 260);
+    const offsetY = 56 + ((count * 67) % 240);
     return {
       x: Math.max(20, Math.min(canvasWidth - itemW - 20, baseX + offsetX)),
       y: offsetY,
-      rotation: Number((((count % 5) - 2) * 2.4).toFixed(1)),
+      rotation: 0,
       zIndex: getMaxZIndex() + 1,
     };
+  };
+
+  // Quick Add: Free Text Box (straight 0°, draggable, 360° rotatable, unlimited resize, custom color/font)
+  const handleAddTextBox = () => {
+    playThemeTapSound();
+    const spawn = nextSpawnCoords(240);
+    const id = `txt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    addBoardElement({
+      id,
+      type: 'text-box',
+      x: spawn.x,
+      y: spawn.y,
+      rotation: 0,
+      scale: 1,
+      zIndex: spawn.zIndex,
+      width: 240,
+      text: 'Type your custom text...',
+      color: darkBoard ? '#F5F0E8' : '#1A1A1A',
+      fontSize: 24,
+      fontFamily: 'handwritten',
+      bgColor: 'transparent',
+    });
+    setEditingElementId(id);
+  };
+
+  // Quick Add: Video Card (uploaded MP4/WebM/MOV or YouTube / direct video link)
+  const handleVideoReady = (video: ProcessedBoardVideo) => {
+    playThemeTapSound();
+    const spawn = nextSpawnCoords(320);
+    const id = `vid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    addBoardElement({
+      id,
+      type: 'video',
+      x: spawn.x,
+      y: spawn.y,
+      rotation: 0,
+      scale: 1,
+      zIndex: spawn.zIndex,
+      width: 320,
+      height: 190,
+      src: video.src,
+      videoSourceType: video.videoSourceType,
+      posterUrl: video.posterUrl,
+      youtubeId: video.youtubeId,
+      title: video.title,
+    });
+    notify('Video pinned to board!', video.title, 'success');
   };
 
   // Quick Add: Torn Sticky Note
@@ -535,13 +625,16 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
       type: 'sticky-note',
       x: spawn.x,
       y: spawn.y,
-      rotation: spawn.rotation,
+      rotation: 0,
       scale: 1,
       zIndex: spawn.zIndex,
       title: 'Quick Reflection',
       text: 'Write a favorite little moment, quote, or gratitude note from this day...',
       dateKey: scopeInfo.defaultDateKey,
       noteColor,
+      color: STICKY_PALETTE[noteColor].ink,
+      fontSize: 19,
+      fontFamily: 'handwritten',
     });
     setEditingElementId(id);
   };
@@ -556,13 +649,16 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
       type: 'ticket-stamp',
       x: spawn.x,
       y: spawn.y,
-      rotation: spawn.rotation,
+      rotation: 0,
       scale: 1,
       zIndex: spawn.zIndex,
       title: 'MEMORY PASS',
       text: 'Admit One · Core Memory',
       dateKey: scopeInfo.defaultDateKey,
       stampCode: `ERA-${String(Math.floor(100 + Math.random() * 899))}`,
+      color: '#4B3222',
+      fontSize: 16,
+      fontFamily: 'handwritten',
     });
   };
 
@@ -583,6 +679,24 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
       label: def.label,
     });
     notify('Sticker placed', undefined, 'success');
+  };
+
+  const handleAddEmotionSticker = (def: EmotionSheetStickerDef) => {
+    playThemeTapSound();
+    const spawn = nextSpawnCoords(118);
+    addBoardElement({
+      id: `emostk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      type: 'emotion-sticker',
+      x: spawn.x,
+      y: spawn.y,
+      rotation: spawn.rotation,
+      scale: 1,
+      zIndex: spawn.zIndex,
+      stickerId: def.id,
+      universeId: def.universeId,
+      label: def.label,
+    });
+    notify('Sticker placed', def.label, 'success');
   };
 
   const handleAddVisionSheetSticker = (def: SheetStickerDef) => {
@@ -661,28 +775,36 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
     });
   };
 
-  const handleCreateCustomSticker = (asset: CustomStickerAsset) => {
+  const handleCreateCustomSticker = (asset: CustomStickerAsset, dropImmediately = true) => {
     playThemeTapSound();
-    const nextList = [asset, ...customStickers];
+    const nextList = mergeCustomStickerLists([asset], customStickers).slice(0, 60);
     setCustomStickers(nextList);
     if (user?.uid) {
       saveMemoryCustomStickersLocal(user.uid, nextList);
+      saveSharedCustomStickersLocal(user.uid, nextList);
       void saveMemoryCustomStickerToFirestore(user.uid, asset);
+      void saveSharedCustomStickerToFirestore(user.uid, asset);
     }
-    const spawn = nextSpawnCoords(120);
-    addBoardElement({
-      id: `cstk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      type: 'custom-sticker',
-      x: spawn.x,
-      y: spawn.y,
-      rotation: spawn.rotation,
-      scale: 1,
-      zIndex: spawn.zIndex,
-      src: asset.dataUrl,
-      customStickerId: asset.id,
-      label: asset.label,
-    });
-    notify('Photo sticker placed on board!', undefined, 'success');
+    if (dropImmediately) {
+      const spawn = nextSpawnCoords(120);
+      addBoardElement({
+        id: `cstk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        type: 'custom-sticker',
+        x: spawn.x,
+        y: spawn.y,
+        rotation: spawn.rotation,
+        scale: 1,
+        zIndex: spawn.zIndex,
+        src: asset.dataUrl,
+        customStickerId: asset.id,
+        label: asset.label,
+      });
+    }
+    notify(
+      dropImmediately ? 'Custom sticker placed & saved to My Stickers!' : 'Saved to My Stickers!',
+      undefined,
+      'success'
+    );
   };
 
   const handleReuseCustomSticker = (asset: CustomStickerAsset) => {
@@ -707,7 +829,9 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
     setCustomStickers(nextList);
     if (user?.uid) {
       saveMemoryCustomStickersLocal(user.uid, nextList);
+      saveSharedCustomStickersLocal(user.uid, nextList);
       void deleteMemoryCustomStickerFromFirestore(user.uid, assetId);
+      void deleteSharedCustomStickerFromFirestore(user.uid, assetId);
     }
   };
 
@@ -724,6 +848,9 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
       elTarget.closest('button') ||
       elTarget.closest('input') ||
       elTarget.closest('textarea') ||
+      elTarget.closest('video') ||
+      elTarget.closest('iframe') ||
+      elTarget.closest('[data-no-drag="true"]') ||
       elTarget.closest('[data-handle="true"]')
     ) {
       return;
@@ -776,7 +903,7 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
-  // Smooth Freehand Rotation Handle
+  // Smooth Full 360° Freehand Rotation Handle (NO ANGLE CLAMP)
   const startRotate = (
     e: React.PointerEvent,
     itemRef: HTMLElement | null,
@@ -793,12 +920,12 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
     const cy = rect.top + rect.height / 2;
     const startAngle = Math.atan2(e.clientY - cy, e.clientX - cx);
     const originRot = target.kind === 'memory' ? target.layout.rotation : target.el.rotation;
-    let lastRot = originRot;
+    let lastRot = normalizeAngle360(originRot);
 
     const onMove = (ev: PointerEvent) => {
       const angle = Math.atan2(ev.clientY - cy, ev.clientX - cx);
       const deg = ((angle - startAngle) * 180) / Math.PI;
-      lastRot = Math.max(-45, Math.min(45, Number((originRot + deg).toFixed(1))));
+      lastRot = normalizeAngle360(originRot + deg);
       if (target.kind === 'memory') {
         updateMemoryLayout(target.mem, target.idx, { rotation: lastRot }, false);
       } else {
@@ -820,7 +947,7 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
-  // Smooth Corner Scale/Resize Handle
+  // Smooth Unlimited Corner Scale/Resize Handle (NO RESTRICTIVE CAP: 10% to 1000%)
   const startScale = (
     e: React.PointerEvent,
     target:
@@ -830,12 +957,15 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
     e.stopPropagation();
     e.preventDefault();
     const startX = e.clientX;
+    const startY = e.clientY;
     const originScale = target.kind === 'memory' ? target.layout.scale : target.el.scale;
     let lastScale = originScale;
 
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
-      lastScale = Math.max(0.55, Math.min(2.1, Number((originScale + dx / 180).toFixed(2))));
+      const dy = ev.clientY - startY;
+      const delta = (dx + dy) * 0.55;
+      lastScale = clampUnlimitedScale(originScale + delta / 180);
       if (target.kind === 'memory') {
         updateMemoryLayout(target.mem, target.idx, { scale: lastScale }, false);
       } else {
@@ -896,23 +1026,225 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
     }
   };
 
-  // Dynamic continuous canvas height so dragged items & stacked rows always fit comfortably
+  // Dynamic continuous canvas height so dragged/scaled items, videos & text boxes always fit comfortably
   const canvasHeight = useMemo(() => {
     let maxBottom = 640;
     scopeInfo.memories.forEach((mem, idx) => {
       const l = getMemoryLayout(mem, idx);
-      const bottom = l.y + 390 * l.scale;
+      const bottom = l.y + 420 * l.scale;
       if (bottom > maxBottom) maxBottom = bottom;
     });
     boardState.elements.forEach((el) => {
-      const h = el.type === 'sticky-note' ? 240 : el.type === 'ticket-stamp' ? 160 : 140;
-      const bottom = el.y + h * el.scale + 44;
+      const h =
+        el.type === 'video'
+          ? (el.height || 190) + 56
+          : el.type === 'sticky-note'
+            ? 250
+            : el.type === 'text-box'
+              ? 160
+              : el.type === 'ticket-stamp'
+                ? 170
+                : 150;
+      const bottom = el.y + h * el.scale + 56;
       if (bottom > maxBottom) maxBottom = bottom;
     });
-    return Math.ceil(maxBottom + 64);
+    return Math.ceil(maxBottom + 80);
   }, [scopeInfo.memories, boardState.elements, getMemoryLayout]);
 
   const isBoardEmpty = scopeInfo.memories.length === 0 && boardState.elements.length === 0;
+
+  // Render unified floating formatting & transform toolbar for the selected memory card or board element
+  const renderSelectedToolbar = () => {
+    if (!selected || exportingFormat) return null;
+
+    if (selected.kind === 'memory') {
+      const idx = scopeInfo.memories.findIndex((m) => m.id === selected.id);
+      if (idx < 0) return null;
+      const mem = scopeInfo.memories[idx];
+      const layout = getMemoryLayout(mem, idx);
+      const hasImg = Boolean(mem.imageUrl) && !brokenImages[mem.id];
+      const displayAs = layout.displayAs || (hasImg ? 'polaroid' : 'sticky-note');
+      const stickyTone = STICKY_PALETTE[STICKY_COLOR_ORDER[idx % STICKY_COLOR_ORDER.length]];
+      const defaultColor = displayAs === 'polaroid' ? '#1A1A1A' : stickyTone.ink;
+
+      return (
+        <BoardFormatToolbar
+          title={mem.title}
+          rotation={layout.rotation}
+          scale={layout.scale}
+          onChangeRotation={(deg, commit) =>
+            updateMemoryLayout(mem, idx, { rotation: normalizeAngle360(deg) }, commit)
+          }
+          onChangeScale={(sc, commit) =>
+            updateMemoryLayout(mem, idx, { scale: clampUnlimitedScale(sc) }, commit)
+          }
+          onBringFront={() =>
+            updateMemoryLayout(mem, idx, { zIndex: getMaxZIndex() + 1 }, true)
+          }
+          onSendBack={() =>
+            updateMemoryLayout(mem, idx, { zIndex: Math.max(4, layout.zIndex - 5) }, true)
+          }
+          onDelete={() => onDeleteMemory(mem.id)}
+          extraActions={
+            <>
+              <span className="w-px h-4 bg-white/20" />
+              <button
+                type="button"
+                onClick={() =>
+                  updateMemoryLayout(
+                    mem,
+                    idx,
+                    { displayAs: displayAs === 'polaroid' ? 'sticky-note' : 'polaroid' },
+                    true
+                  )
+                }
+                title={displayAs === 'polaroid' ? 'Switch to Torn Sticky Note' : 'Switch to Polaroid'}
+                className="inline-flex items-center gap-1 px-1.5 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+              >
+                {displayAs === 'polaroid' ? (
+                  <StickyNote className="w-3.5 h-3.5" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleHighlight(mem.id, !mem.highlight)}
+                title={mem.highlight ? 'Unmark highlight' : 'Mark highlight'}
+                className="inline-flex items-center gap-1 px-1.5 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+                style={{ color: mem.highlight ? '#FACC15' : undefined }}
+              >
+                <Star className="w-3.5 h-3.5" fill={mem.highlight ? 'currentColor' : 'none'} />
+              </button>
+            </>
+          }
+          textFormat={{
+            color: layout.textColor || defaultColor,
+            fontSize: layout.fontSize ?? 18,
+            fontFamily: layout.fontFamily || 'handwritten',
+            onChangeColor: (c) => updateMemoryLayout(mem, idx, { textColor: c }, true),
+            onChangeFontSize: (fs) => updateMemoryLayout(mem, idx, { fontSize: fs }, true),
+            onChangeFontFamily: (ff) => updateMemoryLayout(mem, idx, { fontFamily: ff }, true),
+          }}
+        />
+      );
+    }
+
+    const el = boardState.elements.find((item) => item.id === selected.id);
+    if (!el) return null;
+
+    const elTitle =
+      el.type === 'text-box'
+        ? 'Text Box'
+        : el.type === 'video'
+          ? el.title || 'Video'
+          : el.type === 'sticky-note'
+            ? el.title || 'Sticky Note'
+            : el.type === 'ticket-stamp'
+              ? el.title || 'Ticket Stamp'
+              : el.label || 'Sticker';
+
+    const noteColor: StickyNoteColor = el.noteColor || 'butter';
+    const notePalette = STICKY_PALETTE[noteColor];
+    const supportsTextFormat =
+      el.type === 'text-box' ||
+      el.type === 'sticky-note' ||
+      el.type === 'ticket-stamp' ||
+      (el.type === 'vision-sheet-sticker' && Boolean(el.writable));
+
+    const textFormat: BoardTextFormatProps | undefined = supportsTextFormat
+      ? {
+          color:
+            el.color ||
+            (el.type === 'sticky-note'
+              ? notePalette.ink
+              : el.type === 'ticket-stamp'
+                ? '#4B3222'
+                : el.type === 'vision-sheet-sticker'
+                  ? '#1A1A1A'
+                  : darkBoard
+                    ? '#F5F0E8'
+                    : '#1A1A1A'),
+          fontSize:
+            el.fontSize ??
+            (el.type === 'text-box'
+              ? 24
+              : el.type === 'sticky-note'
+                ? 19
+                : el.type === 'ticket-stamp'
+                  ? 16
+                  : 15),
+          fontFamily: el.fontFamily || 'handwritten',
+          bgColor: el.bgColor || 'transparent',
+          showBgToggle: el.type === 'text-box',
+          onChangeColor: (c) => updateElement(el.id, { color: c }, true),
+          onChangeFontSize: (fs) => updateElement(el.id, { fontSize: fs }, true),
+          onChangeFontFamily: (ff) => updateElement(el.id, { fontFamily: ff }, true),
+          onChangeBgColor:
+            el.type === 'text-box'
+              ? (bg) => updateElement(el.id, { bgColor: bg }, true)
+              : undefined,
+        }
+      : undefined;
+
+    return (
+      <BoardFormatToolbar
+        title={elTitle}
+        rotation={el.rotation}
+        scale={el.scale}
+        onChangeRotation={(deg, commit) =>
+          updateElement(el.id, { rotation: normalizeAngle360(deg) }, commit)
+        }
+        onChangeScale={(sc, commit) =>
+          updateElement(el.id, { scale: clampUnlimitedScale(sc) }, commit)
+        }
+        onBringFront={() => updateElement(el.id, { zIndex: getMaxZIndex() + 1 }, true)}
+        onSendBack={() =>
+          updateElement(el.id, { zIndex: Math.max(4, el.zIndex - 5) }, true)
+        }
+        onDelete={() => removeBoardElement(el.id)}
+        extraActions={
+          <>
+            {supportsTextFormat && (
+              <>
+                <span className="w-px h-4 bg-white/20" />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingElementId((prev) => (prev === el.id ? null : el.id))
+                  }
+                  title="Edit text"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+                  style={{
+                    backgroundColor:
+                      editingElementId === el.id ? 'rgba(56, 189, 248, 0.25)' : undefined,
+                    color: editingElementId === el.id ? '#7DD3FC' : undefined,
+                  }}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Edit Text
+                </button>
+              </>
+            )}
+            {el.type === 'sticky-note' && (
+              <button
+                type="button"
+                onClick={() => {
+                  const idx = STICKY_COLOR_ORDER.indexOf(noteColor);
+                  const next = STICKY_COLOR_ORDER[(idx + 1) % STICKY_COLOR_ORDER.length];
+                  updateElement(el.id, { noteColor: next }, true);
+                }}
+                title={`Cycle paper color (${notePalette.label})`}
+                className="w-4 h-4 rounded-full mx-1 border border-white/60"
+                style={{ backgroundColor: notePalette.bg }}
+              />
+            )}
+          </>
+        }
+        textFormat={textFormat}
+      />
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -1032,6 +1364,39 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
             >
               <Plus className="w-3.5 h-3.5" />
               Add Photo / Memory
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAddTextBox}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--era-surface-alt)',
+                color: 'var(--era-text-primary)',
+                border: '1px solid var(--era-border-strong)',
+                borderRadius: 'var(--era-radius-button)',
+              }}
+            >
+              <Type className="w-3.5 h-3.5" style={{ color: 'var(--era-accent)' }} />
+              + Add Text
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playThemeTapSound();
+                setVideoModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition-opacity hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--era-surface-alt)',
+                color: 'var(--era-text-primary)',
+                border: '1px solid var(--era-border-strong)',
+                borderRadius: 'var(--era-radius-button)',
+              }}
+            >
+              <Film className="w-3.5 h-3.5" style={{ color: 'var(--era-accent)' }} />
+              + Add Video
             </button>
 
             <button
@@ -1169,6 +1534,7 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
         cardClass={cardClass}
         onClose={() => setStickerDrawerOpen(false)}
         onAddMemorySticker={handleAddMemorySheetSticker}
+        onAddEmotionSticker={handleAddEmotionSticker}
         onAddVisionSheetSticker={handleAddVisionSheetSticker}
         onAddClassicThemeSticker={handleAddClassicThemeSticker}
         onAddBadge={handleAddEnamelBadge}
@@ -1194,39 +1560,48 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
         }}
       >
         <VisionBoardSurface universeId={theme.id}>
+          {renderSelectedToolbar()}
           <div
             data-canvas-bg="true"
             className="relative w-full"
             style={{ minHeight: `${canvasHeight}px` }}
           >
-            {/* Subtle Scrapbook Header Ribbon Pinned Top-Left */}
+            {/* Subtle Scrapbook Header Ribbon Pinned Top-Left (Explicit solid high-contrast colors for crisp exports) */}
             <div
               data-canvas-bg="true"
-              className="pointer-events-none absolute top-3 left-4 right-4 flex items-center justify-between gap-2 z-[2] opacity-85"
+              className="pointer-events-none absolute top-3 left-4 right-4 flex items-center justify-between gap-2 z-[2]"
             >
               <span
+                data-export-solid="true"
                 className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.18em] era-mono"
                 style={{
-                  backgroundColor: 'var(--era-surface)',
-                  color: 'var(--era-text-primary)',
-                  border: '1px solid var(--era-border-strong)',
+                  backgroundColor: darkBoard ? '#111827' : '#FFFDF8',
+                  color: darkBoard ? '#F5F0E8' : '#1A1A1A',
+                  border: darkBoard
+                    ? '1px solid rgba(255, 255, 255, 0.25)'
+                    : '1px solid rgba(120, 98, 76, 0.35)',
                   borderRadius: 'var(--era-radius-input)',
+                  lineHeight: 1.4,
                 }}
               >
                 {period.toUpperCase()} BOARD · {scopeInfo.label}
               </span>
               <span
+                data-export-solid="true"
                 className="hidden sm:inline-block px-2.5 py-1 text-[10px] font-semibold era-mono"
                 style={{
-                  backgroundColor: 'var(--era-surface)',
-                  color: 'var(--era-text-muted)',
-                  border: '1px solid var(--era-border)',
+                  backgroundColor: darkBoard ? '#111827' : '#FFFDF8',
+                  color: darkBoard ? '#E2E8F0' : '#334155',
+                  border: darkBoard
+                    ? '1px solid rgba(255, 255, 255, 0.2)'
+                    : '1px solid rgba(120, 98, 76, 0.28)',
                   borderRadius: 'var(--era-radius-input)',
+                  lineHeight: 1.4,
                 }}
               >
                 {scopeInfo.memories.length}{' '}
                 {scopeInfo.memories.length === 1 ? 'memory' : 'memories'} ·{' '}
-                {boardState.elements.length} stickers &amp; notes
+                {boardState.elements.length} items &amp; notes
               </span>
             </div>
 
@@ -1329,38 +1704,6 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
                   onStartScale={(e) =>
                     startScale(e, { kind: 'memory', mem, idx, layout })
                   }
-                  onRotateStep={(delta) =>
-                    updateMemoryLayout(
-                      mem,
-                      idx,
-                      { rotation: delta === 0 ? 0 : Math.max(-45, Math.min(45, layout.rotation + delta)) },
-                      true
-                    )
-                  }
-                  onScaleStep={(delta) =>
-                    updateMemoryLayout(
-                      mem,
-                      idx,
-                      { scale: Math.max(0.6, Math.min(1.8, Number((layout.scale + delta).toFixed(2)))) },
-                      true
-                    )
-                  }
-                  onBringFront={() =>
-                    updateMemoryLayout(mem, idx, { zIndex: getMaxZIndex() + 1 }, true)
-                  }
-                  onSendBack={() =>
-                    updateMemoryLayout(mem, idx, { zIndex: Math.max(4, layout.zIndex - 5) }, true)
-                  }
-                  onToggleDisplayAs={() =>
-                    updateMemoryLayout(
-                      mem,
-                      idx,
-                      { displayAs: displayAs === 'polaroid' ? 'sticky-note' : 'polaroid' },
-                      true
-                    )
-                  }
-                  onToggleHighlight={() => onToggleHighlight(mem.id, !mem.highlight)}
-                  onDelete={() => onDeleteMemory(mem.id)}
                   onImageError={() =>
                     setBrokenImages((prev) => ({ ...prev, [mem.id]: true }))
                   }
@@ -1377,7 +1720,7 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
               );
             })}
 
-            {/* ================= BOARD ELEMENTS (STICKERS, STICKY NOTES, TICKET STAMPS) ================= */}
+            {/* ================= BOARD ELEMENTS (STICKERS, STICKY NOTES, TEXT, VIDEOS, STAMPS) ================= */}
             {boardState.elements.map((el) => {
               const isSelected = selected?.kind === 'element' && selected.id === el.id;
               const isEditing = editingElementId === el.id;
@@ -1385,6 +1728,7 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
                 <BoardCanvasElement
                   key={el.id}
                   el={el}
+                  darkBoard={darkBoard}
                   isSelected={isSelected}
                   isEditing={isEditing}
                   onStartDrag={(e) => startDrag(e, { kind: 'element', el })}
@@ -1392,37 +1736,26 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
                     startRotate(e, node, { kind: 'element', el })
                   }
                   onStartScale={(e) => startScale(e, { kind: 'element', el })}
-                  onRotateStep={(delta) =>
-                    updateElement(
-                      el.id,
-                      { rotation: delta === 0 ? 0 : Math.max(-45, Math.min(45, el.rotation + delta)) },
-                      true
-                    )
-                  }
-                  onScaleStep={(delta) =>
-                    updateElement(
-                      el.id,
-                      { scale: Math.max(0.55, Math.min(2.1, Number((el.scale + delta).toFixed(2)))) },
-                      true
-                    )
-                  }
-                  onBringFront={() =>
-                    updateElement(el.id, { zIndex: getMaxZIndex() + 1 }, true)
-                  }
-                  onSendBack={() =>
-                    updateElement(el.id, { zIndex: Math.max(4, el.zIndex - 5) }, true)
-                  }
                   onToggleEdit={() =>
                     setEditingElementId((prev) => (prev === el.id ? null : el.id))
                   }
                   onPatch={(patch, commit) => updateElement(el.id, patch, commit)}
-                  onDelete={() => removeBoardElement(el.id)}
                 />
               );
             })}
           </div>
         </VisionBoardSurface>
       </div>
+
+      {/* Add Video Modal (Upload MP4/WebM/MOV or Paste YouTube / Direct Video Link) */}
+      <AddBoardVideoModal
+        open={videoModalOpen}
+        uid={user?.uid}
+        folder="memories"
+        cardClass={cardClass}
+        onClose={() => setVideoModalOpen(false)}
+        onVideoReady={handleVideoReady}
+      />
     </div>
   );
 };
@@ -1442,13 +1775,6 @@ interface MemoryCanvasCardProps {
   onStartDrag: (e: React.PointerEvent) => void;
   onStartRotate: (e: React.PointerEvent, node: HTMLElement | null) => void;
   onStartScale: (e: React.PointerEvent) => void;
-  onRotateStep: (delta: number) => void;
-  onScaleStep: (delta: number) => void;
-  onBringFront: () => void;
-  onSendBack: () => void;
-  onToggleDisplayAs: () => void;
-  onToggleHighlight: () => void;
-  onDelete: () => void;
   onImageError: () => void;
   onZoomPhoto: () => void;
 }
@@ -1464,18 +1790,15 @@ const MemoryCanvasCard: React.FC<MemoryCanvasCardProps> = ({
   onStartDrag,
   onStartRotate,
   onStartScale,
-  onRotateStep,
-  onScaleStep,
-  onBringFront,
-  onSendBack,
-  onToggleDisplayAs,
-  onToggleHighlight,
-  onDelete,
   onImageError,
   onZoomPhoto,
 }) => {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const stickyTone = STICKY_PALETTE[STICKY_COLOR_ORDER[idx % STICKY_COLOR_ORDER.length]];
+  const captionFontCss = getBoardFontStyleCss(layout.fontFamily || 'handwritten');
+  const captionFontSize = layout.fontSize ?? 18;
+  const polaroidCaptionColor = layout.textColor || '#1A1A1A';
+  const stickyCaptionColor = layout.textColor || stickyTone.ink;
 
   return (
     <div
@@ -1492,115 +1815,23 @@ const MemoryCanvasCard: React.FC<MemoryCanvasCardProps> = ({
         touchAction: 'none',
       }}
     >
-      {/* Floating Selection Toolbar (hidden during PNG/PDF export) */}
-      {isSelected && (
-        <div
-          data-export-hide="true"
-          className="absolute -top-11 left-1/2 -translate-x-1/2 z-50 flex items-center gap-0.5 px-1.5 py-1 whitespace-nowrap"
-          style={{
-            backgroundColor: 'var(--era-surface)',
-            color: 'var(--era-text-primary)',
-            border: '1.5px solid var(--era-accent)',
-            borderRadius: 'var(--era-radius-button)',
-            boxShadow: '0 8px 20px rgba(0,0,0,0.22)',
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => onRotateStep(-6)}
-            title="Tilt left"
-            className="p-1 hover:opacity-75"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onRotateStep(6)}
-            title="Tilt right"
-            className="p-1 hover:opacity-75"
-          >
-            <RotateCw className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onScaleStep(-0.1)}
-            title="Shrink"
-            className="p-1 hover:opacity-75"
-          >
-            <Minimize2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onScaleStep(0.1)}
-            title="Grow"
-            className="p-1 hover:opacity-75"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onBringFront}
-            title="Bring to front"
-            className="p-1 hover:opacity-75"
-          >
-            <ArrowUpToLine className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onSendBack}
-            title="Send backward"
-            className="p-1 hover:opacity-75"
-          >
-            <ArrowDownToLine className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleDisplayAs}
-            title={displayAs === 'polaroid' ? 'Switch to Torn Sticky Note' : 'Switch to Polaroid'}
-            className="p-1 hover:opacity-75"
-          >
-            {displayAs === 'polaroid' ? (
-              <StickyNote className="w-3.5 h-3.5" />
-            ) : (
-              <Camera className="w-3.5 h-3.5" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onToggleHighlight}
-            title={mem.highlight ? 'Unmark highlight' : 'Mark highlight'}
-            className="p-1 hover:opacity-75"
-            style={{ color: mem.highlight ? 'var(--era-warning)' : undefined }}
-          >
-            <Star className="w-3.5 h-3.5" fill={mem.highlight ? 'currentColor' : 'none'} />
-          </button>
-          <button
-            type="button"
-            onClick={onDelete}
-            title="Delete memory"
-            className="p-1 hover:opacity-75"
-            style={{ color: 'var(--era-danger)' }}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
       {/* Polaroid Photo Card OR Torn Sticky Note Card */}
       {displayAs === 'polaroid' ? (
         <article
-          className="relative p-3 pb-4 transition-shadow"
+          data-export-polaroid="true"
+          className="relative p-3 pb-5 transition-shadow"
           style={{
             backgroundColor: '#FFFDF8',
-            color: '#2B231D',
-            border: isSelected ? '2px solid var(--era-accent)' : '1px solid rgba(120, 98, 76, 0.28)',
+            color: '#1A1A1A',
+            border: isSelected ? '2px solid #38BDF8' : '1px solid rgba(120, 98, 76, 0.28)',
             borderRadius: '4px',
             boxShadow: isSelected
               ? '0 16px 32px rgba(15, 23, 42, 0.28)'
               : '0 10px 22px rgba(15, 23, 42, 0.2)',
+            overflow: 'visible',
           }}
         >
-          <VintageWashiTape rotateDeg={idx % 2 === 0 ? -2.5 : 2.1} />
+          <VintageWashiTape rotateDeg={0} />
 
           {/* Uncropped Photo Window */}
           <div
@@ -1646,33 +1877,47 @@ const MemoryCanvasCard: React.FC<MemoryCanvasCardProps> = ({
                 ) : (
                   <Camera className="w-6 h-6 text-rose-600" />
                 )}
-                <span className="text-[10px] font-bold uppercase tracking-widest text-stone-600">
+                <span className="text-[10px] font-bold uppercase tracking-widest text-stone-700">
                   {mem.category}
                 </span>
               </div>
             )}
           </div>
 
-          {/* Polaroid Bottom Handwritten Chin */}
-          <div className="pt-3 px-0.5 space-y-1.5">
+          {/* Polaroid Bottom Handwritten Chin (Zero clipping, solid high-contrast text) */}
+          <div
+            data-export-caption="true"
+            className="pt-3 px-0.5 space-y-1.5"
+            style={{ overflow: 'visible', paddingBottom: '8px' }}
+          >
             <div className="flex items-start justify-between gap-2">
               <h4
-                className="text-sm font-extrabold leading-tight line-clamp-2"
-                style={{ color: '#2B231D' }}
+                data-export-text="true"
+                className="text-sm font-extrabold break-words"
+                style={{ color: '#1A1A1A', lineHeight: 1.4, overflow: 'visible' }}
               >
                 {mem.title}
               </h4>
-              <span className="text-[10px] font-mono shrink-0 text-stone-500 pt-0.5">
+              <span
+                className="text-[10px] font-mono shrink-0 pt-0.5"
+                style={{ color: '#475569', lineHeight: 1.4 }}
+              >
                 {mem.dateKey}
               </span>
             </div>
 
             {mem.caption && (
               <p
-                className="text-[18px] leading-snug line-clamp-3"
+                data-export-text="true"
+                className="whitespace-pre-wrap break-words"
                 style={{
-                  fontFamily: "'Caveat', cursive",
-                  color: '#4E3F35',
+                  fontFamily: captionFontCss.fontFamily,
+                  fontWeight: captionFontCss.fontWeight,
+                  fontSize: `${captionFontSize}px`,
+                  color: polaroidCaptionColor,
+                  lineHeight: 1.4,
+                  paddingBottom: '8px',
+                  overflow: 'visible',
                 }}
               >
                 {mem.caption}
@@ -1684,8 +1929,9 @@ const MemoryCanvasCard: React.FC<MemoryCanvasCardProps> = ({
                 className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide rounded-full"
                 style={{
                   backgroundColor: '#F5EDE4',
-                  color: '#5C4B3E',
-                  border: '1px solid rgba(140, 114, 92, 0.28)',
+                  color: '#3B2F26',
+                  border: '1px solid rgba(140, 114, 92, 0.35)',
+                  lineHeight: 1.4,
                 }}
               >
                 <span
@@ -1701,12 +1947,12 @@ const MemoryCanvasCard: React.FC<MemoryCanvasCardProps> = ({
       ) : (
         /* TORN STICKY NOTE VARIANT WITH ROSE-GOLD PUSHPIN */
         <article
-          className="relative px-4 pt-5 pb-6 transition-shadow"
+          className="relative px-4 pt-5 pb-7 transition-shadow"
           style={{
             backgroundColor: stickyTone.bg,
             color: stickyTone.ink,
             backgroundImage: `repeating-linear-gradient(transparent, transparent 23px, ${stickyTone.lines} 24px)`,
-            border: isSelected ? '2px solid var(--era-accent)' : `1px solid ${stickyTone.border}`,
+            border: isSelected ? '2px solid #38BDF8' : `1px solid ${stickyTone.border}`,
             boxShadow: isSelected
               ? '0 16px 30px rgba(15, 23, 42, 0.25)'
               : '0 8px 18px rgba(15, 23, 42, 0.18)',
@@ -1715,15 +1961,35 @@ const MemoryCanvasCard: React.FC<MemoryCanvasCardProps> = ({
           }}
         >
           <RoseGoldPushpin />
-          <div className="space-y-1.5">
+          <div data-export-caption="true" className="space-y-1.5" style={{ paddingBottom: '8px' }}>
             <div className="flex items-start justify-between gap-2">
-              <h4 className="text-sm font-extrabold leading-tight">{mem.title}</h4>
-              <span className="text-[10px] font-mono opacity-65 shrink-0">{mem.dateKey}</span>
+              <h4
+                data-export-text="true"
+                className="text-sm font-extrabold break-words"
+                style={{ color: stickyTone.ink, lineHeight: 1.4 }}
+              >
+                {mem.title}
+              </h4>
+              <span
+                className="text-[10px] font-mono shrink-0"
+                style={{ color: stickyTone.ink, lineHeight: 1.4 }}
+              >
+                {mem.dateKey}
+              </span>
             </div>
             {mem.caption && (
               <p
-                className="text-[19px] leading-snug whitespace-pre-wrap"
-                style={{ fontFamily: "'Caveat', cursive" }}
+                data-export-text="true"
+                className="whitespace-pre-wrap break-words"
+                style={{
+                  fontFamily: captionFontCss.fontFamily,
+                  fontWeight: captionFontCss.fontWeight,
+                  fontSize: `${captionFontSize}px`,
+                  color: stickyCaptionColor,
+                  lineHeight: 1.4,
+                  paddingBottom: '8px',
+                  overflow: 'visible',
+                }}
               >
                 {mem.caption}
               </p>
@@ -1732,8 +1998,9 @@ const MemoryCanvasCard: React.FC<MemoryCanvasCardProps> = ({
               <span
                 className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide rounded-full"
                 style={{
-                  backgroundColor: 'rgba(255, 255, 255, 0.65)',
+                  backgroundColor: 'rgba(255, 255, 255, 0.85)',
                   color: stickyTone.ink,
+                  lineHeight: 1.4,
                 }}
               >
                 <span
@@ -1747,7 +2014,7 @@ const MemoryCanvasCard: React.FC<MemoryCanvasCardProps> = ({
         </article>
       )}
 
-      {/* Direct Rotate & Scale Handles when Selected */}
+      {/* Direct Full 360° Rotate & Unlimited Resize Handles when Selected */}
       {isSelected && (
         <>
           <button
@@ -1755,12 +2022,13 @@ const MemoryCanvasCard: React.FC<MemoryCanvasCardProps> = ({
             data-handle="true"
             data-export-hide="true"
             onPointerDown={(e) => onStartRotate(e, wrapperRef.current)}
-            title="Drag to rotate"
-            aria-label="Drag to rotate"
-            className="absolute -bottom-3 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full flex items-center justify-center cursor-grab shadow"
+            title="Drag to rotate freely (0°–360°)"
+            aria-label="Drag to rotate 360 degrees"
+            className="absolute -bottom-3.5 left-1/2 -translate-x-1/2 w-6 h-6 rounded-full flex items-center justify-center cursor-grab shadow-md"
             style={{
-              backgroundColor: 'var(--era-accent)',
-              color: 'var(--era-accent-text)',
+              backgroundColor: '#0F172A',
+              color: '#38BDF8',
+              border: '2px solid #38BDF8',
             }}
           >
             <RotateCw className="w-3 h-3" />
@@ -1770,16 +2038,16 @@ const MemoryCanvasCard: React.FC<MemoryCanvasCardProps> = ({
             data-handle="true"
             data-export-hide="true"
             onPointerDown={onStartScale}
-            title="Drag horizontally to resize"
+            title="Drag corner to resize freely (no limit)"
             aria-label="Drag to resize"
-            className="absolute -bottom-2.5 -right-2.5 w-5 h-5 rounded-full flex items-center justify-center cursor-nwse-resize shadow"
+            className="absolute -bottom-3 -right-3 w-6 h-6 rounded-full flex items-center justify-center cursor-nwse-resize shadow-md"
             style={{
-              backgroundColor: 'var(--era-surface)',
-              color: 'var(--era-accent)',
-              border: '2px solid var(--era-accent)',
+              backgroundColor: '#FFFFFF',
+              color: '#0F172A',
+              border: '2px solid #38BDF8',
             }}
           >
-            <Maximize2 className="w-2.5 h-2.5" />
+            <Maximize2 className="w-3 h-3" />
           </button>
         </>
       )}
@@ -1793,44 +2061,31 @@ const MemoryCanvasCard: React.FC<MemoryCanvasCardProps> = ({
 
 interface BoardCanvasElementProps {
   el: MemoryBoardElement;
+  darkBoard: boolean;
   isSelected: boolean;
   isEditing: boolean;
   onStartDrag: (e: React.PointerEvent) => void;
   onStartRotate: (e: React.PointerEvent, node: HTMLElement | null) => void;
   onStartScale: (e: React.PointerEvent) => void;
-  onRotateStep: (delta: number) => void;
-  onScaleStep: (delta: number) => void;
-  onBringFront: () => void;
-  onSendBack: () => void;
   onToggleEdit: () => void;
   onPatch: (patch: Partial<MemoryBoardElement>, commit: boolean) => void;
-  onDelete: () => void;
 }
 
 const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
   el,
+  darkBoard,
   isSelected,
   isEditing,
   onStartDrag,
   onStartRotate,
   onStartScale,
-  onRotateStep,
-  onScaleStep,
-  onBringFront,
-  onSendBack,
   onToggleEdit,
   onPatch,
-  onDelete,
 }) => {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const noteColor: StickyNoteColor = el.noteColor || 'butter';
   const notePalette = STICKY_PALETTE[noteColor];
-
-  const cycleNoteColor = () => {
-    const idx = STICKY_COLOR_ORDER.indexOf(noteColor);
-    const next = STICKY_COLOR_ORDER[(idx + 1) % STICKY_COLOR_ORDER.length];
-    onPatch({ noteColor: next }, true);
-  };
+  const fontCss = getBoardFontStyleCss(el.fontFamily || 'handwritten');
 
   return (
     <div
@@ -1846,71 +2101,12 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
         touchAction: 'none',
       }}
     >
-      {/* Floating Control Toolbar */}
-      {isSelected && (
-        <div
-          data-export-hide="true"
-          className="absolute -top-11 left-1/2 -translate-x-1/2 z-50 flex items-center gap-0.5 px-1.5 py-1 whitespace-nowrap"
-          style={{
-            backgroundColor: 'var(--era-surface)',
-            color: 'var(--era-text-primary)',
-            border: '1.5px solid var(--era-accent)',
-            borderRadius: 'var(--era-radius-button)',
-            boxShadow: '0 8px 20px rgba(0,0,0,0.22)',
-          }}
-        >
-          <button type="button" onClick={() => onRotateStep(-8)} title="Rotate left" className="p-1 hover:opacity-75">
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
-          <button type="button" onClick={() => onRotateStep(8)} title="Rotate right" className="p-1 hover:opacity-75">
-            <RotateCw className="w-3.5 h-3.5" />
-          </button>
-          <button type="button" onClick={() => onScaleStep(-0.12)} title="Smaller" className="p-1 hover:opacity-75">
-            <Minimize2 className="w-3.5 h-3.5" />
-          </button>
-          <button type="button" onClick={() => onScaleStep(0.12)} title="Larger" className="p-1 hover:opacity-75">
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-          <button type="button" onClick={onBringFront} title="Bring forward" className="p-1 hover:opacity-75">
-            <ArrowUpToLine className="w-3.5 h-3.5" />
-          </button>
-          <button type="button" onClick={onSendBack} title="Send backward" className="p-1 hover:opacity-75">
-            <ArrowDownToLine className="w-3.5 h-3.5" />
-          </button>
-          {(el.type === 'sticky-note' ||
-            el.type === 'ticket-stamp' ||
-            (el.type === 'vision-sheet-sticker' && el.writable)) && (
-            <button type="button" onClick={onToggleEdit} title="Edit text" className="p-1 hover:opacity-75">
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {el.type === 'sticky-note' && (
-            <button
-              type="button"
-              onClick={cycleNoteColor}
-              title={`Paper color: ${notePalette.label}`}
-              className="w-4 h-4 rounded-full mx-0.5 border border-black/25"
-              style={{ backgroundColor: notePalette.bg }}
-            />
-          )}
-          <button
-            type="button"
-            onClick={onDelete}
-            title="Remove from board"
-            className="p-1 hover:opacity-75"
-            style={{ color: 'var(--era-danger)' }}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
       {/* 1. EXACT THEME MEMORY STICKER */}
       {el.type === 'sheet-sticker' && el.stickerId && (
         <div
           className="p-1 rounded-lg"
           style={{
-            outline: isSelected ? '2px dashed var(--era-accent)' : 'none',
+            outline: isSelected ? '2px dashed #38BDF8' : 'none',
             outlineOffset: '3px',
           }}
         >
@@ -1922,12 +2118,29 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
         </div>
       )}
 
+      {/* 1A. ULTIMATE EMOTION & LIFE STICKER */}
+      {el.type === 'emotion-sticker' && el.stickerId && (
+        <div
+          className="p-1 rounded-lg"
+          style={{
+            outline: isSelected ? '2px dashed #38BDF8' : 'none',
+            outlineOffset: '3px',
+          }}
+        >
+          <EmotionStickerImage
+            stickerId={el.stickerId}
+            alt={el.label}
+            className="w-[112px] h-[112px]"
+          />
+        </div>
+      )}
+
       {/* 1B. ILLUSTRATED DIE-CUT STICKER (WITH OPTIONAL WRITABLE CAPTION) */}
       {el.type === 'vision-sheet-sticker' && el.stickerId && (
         <div
           className="relative p-1 rounded-lg flex flex-col items-center"
           style={{
-            outline: isSelected ? '2px dashed var(--era-accent)' : 'none',
+            outline: isSelected ? '2px dashed #38BDF8' : 'none',
             outlineOffset: '3px',
           }}
           onDoubleClick={() => {
@@ -1938,8 +2151,9 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
           {el.writable && (
             isEditing ? (
               <div
-                className="mt-1.5 w-36 p-1.5 rounded-lg shadow-lg space-y-1"
+                className="mt-1.5 w-40 p-1.5 rounded-lg shadow-lg space-y-1"
                 data-export-hide="true"
+                data-no-drag="true"
                 style={{
                   backgroundColor: 'var(--era-surface)',
                   border: '1.5px solid var(--era-accent)',
@@ -1947,7 +2161,7 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
               >
                 <input
                   type="text"
-                  maxLength={60}
+                  maxLength={80}
                   autoFocus
                   value={el.caption || ''}
                   onChange={(e) => onPatch({ caption: e.target.value }, false)}
@@ -1982,12 +2196,21 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
               </div>
             ) : el.caption ? (
               <span
-                className="mt-0.5 px-2 py-0.5 rounded max-w-[140px] text-center text-[15px] leading-tight break-words shadow-sm"
+                data-export-text="true"
+                className="mt-0.5 px-2.5 py-1 rounded max-w-[180px] text-center break-words shadow-sm"
                 style={{
-                  fontFamily: "'Caveat', cursive",
-                  backgroundColor: 'rgba(255, 253, 248, 0.92)',
-                  color: '#2B231D',
+                  fontFamily: fontCss.fontFamily,
+                  fontWeight: fontCss.fontWeight,
+                  fontSize: `${el.fontSize ?? 15}px`,
+                  backgroundColor:
+                    (el.color || '#1A1A1A').toUpperCase() === '#FFFFFF'
+                      ? 'rgba(15, 23, 42, 0.85)'
+                      : 'rgba(255, 253, 248, 0.95)',
+                  color: el.color || '#1A1A1A',
                   border: '1px solid rgba(120, 98, 76, 0.25)',
+                  lineHeight: 1.4,
+                  paddingBottom: '6px',
+                  overflow: 'visible',
                 }}
               >
                 {el.caption}
@@ -2016,7 +2239,7 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
         <div
           className="p-1 rounded-lg"
           style={{
-            outline: isSelected ? '2px dashed var(--era-accent)' : 'none',
+            outline: isSelected ? '2px dashed #38BDF8' : 'none',
             outlineOffset: '3px',
           }}
         >
@@ -2029,7 +2252,7 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
         <div
           className="p-1 rounded-lg"
           style={{
-            outline: isSelected ? '2px dashed var(--era-accent)' : 'none',
+            outline: isSelected ? '2px dashed #38BDF8' : 'none',
             outlineOffset: '3px',
           }}
         >
@@ -2047,7 +2270,7 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
               ? '0 6px 14px rgba(15, 23, 42, 0.22)'
               : 'none',
             border: el.withBacking ? '4px solid #FFFFFF' : 'none',
-            outline: isSelected ? '2px dashed var(--era-accent)' : 'none',
+            outline: isSelected ? '2px dashed #38BDF8' : 'none',
             outlineOffset: '3px',
           }}
         >
@@ -2069,7 +2292,7 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
         <div
           className="p-1 rounded-lg"
           style={{
-            outline: isSelected ? '2px dashed var(--era-accent)' : 'none',
+            outline: isSelected ? '2px dashed #38BDF8' : 'none',
             outlineOffset: '3px',
           }}
         >
@@ -2088,12 +2311,12 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
       {/* 4. TORN STICKY NOTE WITH ROSE-GOLD PUSHPIN */}
       {el.type === 'sticky-note' && (
         <div
-          className="relative w-[224px] px-4 pt-5 pb-6"
+          className="relative w-[224px] px-4 pt-5 pb-7"
           style={{
             backgroundColor: notePalette.bg,
-            color: notePalette.ink,
+            color: el.color || notePalette.ink,
             backgroundImage: `repeating-linear-gradient(transparent, transparent 23px, ${notePalette.lines} 24px)`,
-            border: isSelected ? '2px solid var(--era-accent)' : `1px solid ${notePalette.border}`,
+            border: isSelected ? '2px solid #38BDF8' : `1px solid ${notePalette.border}`,
             boxShadow: '0 10px 20px rgba(15, 23, 42, 0.18)',
             clipPath:
               'polygon(0 0, 100% 0, 100% 94%, 93% 98%, 85% 95%, 76% 99%, 67% 95%, 56% 100%, 45% 96%, 34% 99%, 22% 95%, 12% 99%, 4% 95%, 0 98%)',
@@ -2101,14 +2324,14 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
         >
           <RoseGoldPushpin />
           {isEditing ? (
-            <div className="space-y-2" data-export-hide="true">
+            <div className="space-y-2" data-export-hide="true" data-no-drag="true">
               <input
                 type="text"
                 value={el.title || ''}
                 onChange={(e) => onPatch({ title: e.target.value }, false)}
                 onBlur={() => onPatch({}, true)}
                 placeholder="Note title..."
-                className="w-full text-xs font-bold bg-white/70 px-2 py-1 rounded outline-none"
+                className="w-full text-xs font-bold bg-white/80 px-2 py-1 rounded outline-none"
                 style={{ color: notePalette.ink }}
               />
               <textarea
@@ -2117,8 +2340,14 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
                 onChange={(e) => onPatch({ text: e.target.value }, false)}
                 onBlur={() => onPatch({}, true)}
                 placeholder="Write a reflection or quote..."
-                className="w-full text-sm bg-white/70 px-2 py-1 rounded outline-none resize-none"
-                style={{ fontFamily: "'Caveat', cursive", color: notePalette.ink }}
+                className="w-full bg-white/80 px-2 py-1 rounded outline-none resize-none"
+                style={{
+                  fontFamily: fontCss.fontFamily,
+                  fontWeight: fontCss.fontWeight,
+                  fontSize: `${el.fontSize ?? 19}px`,
+                  color: el.color || notePalette.ink,
+                  lineHeight: 1.4,
+                }}
               />
               <button
                 type="button"
@@ -2129,18 +2358,41 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
               </button>
             </div>
           ) : (
-            <div className="space-y-1.5" onDoubleClick={onToggleEdit}>
+            <div
+              data-export-caption="true"
+              className="space-y-1.5"
+              style={{ paddingBottom: '8px', overflow: 'visible' }}
+              onDoubleClick={onToggleEdit}
+            >
               <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-extrabold uppercase tracking-wider opacity-85">
+                <p
+                  data-export-text="true"
+                  className="text-xs font-extrabold uppercase tracking-wider"
+                  style={{ color: notePalette.ink, lineHeight: 1.4 }}
+                >
                   {el.title || 'Sticky Note'}
                 </p>
                 {el.dateKey && (
-                  <span className="text-[10px] font-mono opacity-60">{el.dateKey}</span>
+                  <span
+                    className="text-[10px] font-mono"
+                    style={{ color: notePalette.ink, lineHeight: 1.4 }}
+                  >
+                    {el.dateKey}
+                  </span>
                 )}
               </div>
               <p
-                className="text-[19px] leading-snug whitespace-pre-wrap break-words"
-                style={{ fontFamily: "'Caveat', cursive" }}
+                data-export-text="true"
+                className="whitespace-pre-wrap break-words"
+                style={{
+                  fontFamily: fontCss.fontFamily,
+                  fontWeight: fontCss.fontWeight,
+                  fontSize: `${el.fontSize ?? 19}px`,
+                  color: el.color || notePalette.ink,
+                  lineHeight: 1.4,
+                  paddingBottom: '8px',
+                  overflow: 'visible',
+                }}
               >
                 {el.text || 'Double-click to write...'}
               </p>
@@ -2155,8 +2407,8 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
           className="relative w-[228px] px-4 py-3"
           style={{
             backgroundColor: '#FAF1DE',
-            color: '#4B3222',
-            border: isSelected ? '2px solid var(--era-accent)' : '2px dashed #C19A6B',
+            color: el.color || '#4B3222',
+            border: isSelected ? '2px solid #38BDF8' : '2px dashed #C19A6B',
             borderRadius: '6px',
             boxShadow: '0 8px 18px rgba(45, 25, 10, 0.2)',
           }}
@@ -2164,25 +2416,26 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
           {/* Decorative Ink Cancellation Postmark */}
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -top-2 -right-2 w-12 h-12 rounded-full flex items-center justify-center text-[8px] font-extrabold tracking-widest uppercase -rotate-12 opacity-70"
+            className="pointer-events-none absolute -top-2 -right-2 w-12 h-12 rounded-full flex items-center justify-center text-[8px] font-extrabold tracking-widest uppercase"
             style={{
               border: '2px double #9F3A38',
               color: '#9F3A38',
-              backgroundColor: 'rgba(250, 241, 222, 0.88)',
+              backgroundColor: 'rgba(250, 241, 222, 0.92)',
             }}
           >
             POSTED
           </span>
 
           {isEditing ? (
-            <div className="space-y-1.5" data-export-hide="true">
+            <div className="space-y-1.5" data-export-hide="true" data-no-drag="true">
               <input
                 type="text"
                 value={el.title || ''}
                 onChange={(e) => onPatch({ title: e.target.value }, false)}
                 onBlur={() => onPatch({}, true)}
                 placeholder="Ticket header..."
-                className="w-full text-xs font-bold bg-white/80 px-2 py-1 rounded outline-none"
+                className="w-full text-xs font-bold bg-white/85 px-2 py-1 rounded outline-none"
+                style={{ color: '#4B3222' }}
               />
               <input
                 type="text"
@@ -2190,13 +2443,15 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
                 onChange={(e) => onPatch({ text: e.target.value }, false)}
                 onBlur={() => onPatch({}, true)}
                 placeholder="Caption / place..."
-                className="w-full text-xs bg-white/80 px-2 py-1 rounded outline-none"
+                className="w-full text-xs bg-white/85 px-2 py-1 rounded outline-none"
+                style={{ color: '#4B3222' }}
               />
               <input
                 type="date"
                 value={el.dateKey || ''}
                 onChange={(e) => onPatch({ dateKey: e.target.value }, true)}
-                className="w-full text-[11px] font-mono bg-white/80 px-2 py-1 rounded outline-none"
+                className="w-full text-[11px] font-mono bg-white/85 px-2 py-1 rounded outline-none"
+                style={{ color: '#4B3222' }}
               />
               <button
                 type="button"
@@ -2207,27 +2462,44 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
               </button>
             </div>
           ) : (
-            <div className="space-y-1.5" onDoubleClick={onToggleEdit}>
+            <div
+              data-export-caption="true"
+              className="space-y-1.5"
+              style={{ paddingBottom: '8px', overflow: 'visible' }}
+              onDoubleClick={onToggleEdit}
+            >
               <div className="flex items-center justify-between pr-8">
-                <span className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-amber-900/75">
+                <span className="text-[10px] font-extrabold uppercase tracking-[0.2em]" style={{ color: '#78350F' }}>
                   ✦ AIR MAIL ✦
                 </span>
-                <span className="text-[10px] font-mono font-bold text-amber-900/70">
+                <span className="text-[10px] font-mono font-bold" style={{ color: '#78350F' }}>
                   {el.stampCode || 'ERA-01'}
                 </span>
               </div>
-              <p className="text-sm font-black tracking-wide uppercase era-display">
+              <p
+                data-export-text="true"
+                className="text-sm font-black tracking-wide uppercase era-display"
+                style={{ color: '#4B3222', lineHeight: 1.4 }}
+              >
                 {el.title || 'MEMORY PASS'}
               </p>
               <p
-                className="text-[16px] leading-tight"
-                style={{ fontFamily: "'Caveat', cursive", color: '#694630' }}
+                data-export-text="true"
+                className="break-words"
+                style={{
+                  fontFamily: fontCss.fontFamily,
+                  fontWeight: fontCss.fontWeight,
+                  fontSize: `${el.fontSize ?? 16}px`,
+                  color: el.color || '#694630',
+                  lineHeight: 1.4,
+                  paddingBottom: '4px',
+                }}
               >
                 {el.text || 'Admit One · Core Memory'}
               </p>
               <div
                 className="pt-1.5 mt-1 border-t border-dashed flex items-center justify-between text-[10px] font-mono"
-                style={{ borderColor: '#C19A6B' }}
+                style={{ borderColor: '#C19A6B', color: '#4B3222' }}
               >
                 <span>DATE: {el.dateKey || '—'}</span>
                 <span className="font-bold">MY ERA</span>
@@ -2237,7 +2509,104 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
         </div>
       )}
 
-      {/* Direct Rotate & Resize Handles on Selected Element */}
+      {/* 6. FREE TEXT BOX (STRAIGHT 0°, CUSTOM COLOR/FONT/SIZE/PILL BG) */}
+      {el.type === 'text-box' && (
+        <div
+          className="relative px-3 py-2 rounded-xl"
+          style={{
+            minWidth: `${el.width || 220}px`,
+            maxWidth: '520px',
+            backgroundColor: el.bgColor && el.bgColor !== 'transparent' ? el.bgColor : 'transparent',
+            border: isSelected
+              ? '2px dashed #38BDF8'
+              : el.bgColor && el.bgColor !== 'transparent'
+                ? '1px solid rgba(148, 163, 184, 0.35)'
+                : '1px solid transparent',
+            boxShadow:
+              el.bgColor && el.bgColor !== 'transparent'
+                ? '0 8px 18px rgba(15, 23, 42, 0.18)'
+                : 'none',
+            overflow: 'visible',
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            if (!isEditing) onToggleEdit();
+          }}
+        >
+          {isEditing ? (
+            <div className="space-y-1.5" data-export-hide="true" data-no-drag="true">
+              <textarea
+                rows={3}
+                autoFocus
+                value={el.text || ''}
+                onChange={(e) => onPatch({ text: e.target.value }, false)}
+                onBlur={() => onPatch({}, true)}
+                placeholder="Type your text..."
+                className="w-full min-w-[200px] p-2 rounded-lg outline-none resize-both"
+                style={{
+                  fontFamily: fontCss.fontFamily,
+                  fontWeight: fontCss.fontWeight,
+                  fontSize: `${el.fontSize ?? 24}px`,
+                  color: el.color || (darkBoard ? '#F5F0E8' : '#1A1A1A'),
+                  backgroundColor:
+                    el.bgColor && el.bgColor !== 'transparent'
+                      ? el.bgColor
+                      : darkBoard
+                        ? 'rgba(15, 23, 42, 0.72)'
+                        : 'rgba(255, 255, 255, 0.85)',
+                  border: '1px solid #38BDF8',
+                  lineHeight: 1.4,
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  onPatch({}, true);
+                  onToggleEdit();
+                }}
+                className="px-2.5 py-1 text-[10px] font-bold rounded bg-sky-400 text-slate-950"
+              >
+                Done
+              </button>
+            </div>
+          ) : (
+            <p
+              data-export-text="true"
+              className="whitespace-pre-wrap break-words"
+              style={{
+                fontFamily: fontCss.fontFamily,
+                fontWeight: fontCss.fontWeight,
+                fontSize: `${el.fontSize ?? 24}px`,
+                color: el.color || (darkBoard ? '#F5F0E8' : '#1A1A1A'),
+                lineHeight: 1.4,
+                paddingBottom: '8px',
+                overflow: 'visible',
+              }}
+            >
+              {el.text || 'Double-click to type...'}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* 7. VIDEO CARD (NATIVE PLAYBACK + YOUTUBE + CRISP EXPORT THUMBNAIL) */}
+      {el.type === 'video' && el.src && (
+        <BoardVideoCard
+          id={el.id}
+          src={el.src}
+          videoSourceType={el.videoSourceType}
+          posterUrl={el.posterUrl}
+          youtubeId={el.youtubeId}
+          title={el.title}
+          width={el.width || 320}
+          height={el.height || 190}
+          isSelected={isSelected}
+          darkTheme={darkBoard}
+          onTitleChange={(nextTitle, commit) => onPatch({ title: nextTitle }, commit)}
+        />
+      )}
+
+      {/* Direct Full 360° Rotate & Unlimited Resize Handles on Selected Element */}
       {isSelected && (
         <>
           <button
@@ -2245,12 +2614,13 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
             data-handle="true"
             data-export-hide="true"
             onPointerDown={(e) => onStartRotate(e, wrapperRef.current)}
-            title="Drag to rotate"
-            aria-label="Drag to rotate"
-            className="absolute -bottom-3 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full flex items-center justify-center cursor-grab shadow"
+            title="Drag to rotate freely (0°–360°)"
+            aria-label="Drag to rotate 360 degrees"
+            className="absolute -bottom-3.5 left-1/2 -translate-x-1/2 w-6 h-6 rounded-full flex items-center justify-center cursor-grab shadow-md"
             style={{
-              backgroundColor: 'var(--era-accent)',
-              color: 'var(--era-accent-text)',
+              backgroundColor: '#0F172A',
+              color: '#38BDF8',
+              border: '2px solid #38BDF8',
             }}
           >
             <RotateCw className="w-3 h-3" />
@@ -2260,16 +2630,16 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
             data-handle="true"
             data-export-hide="true"
             onPointerDown={onStartScale}
-            title="Drag horizontally to resize"
+            title="Drag corner to resize freely (no limit)"
             aria-label="Drag to resize"
-            className="absolute -bottom-2.5 -right-2.5 w-5 h-5 rounded-full flex items-center justify-center cursor-nwse-resize shadow"
+            className="absolute -bottom-3 -right-3 w-6 h-6 rounded-full flex items-center justify-center cursor-nwse-resize shadow-md"
             style={{
-              backgroundColor: 'var(--era-surface)',
-              color: 'var(--era-accent)',
-              border: '2px solid var(--era-accent)',
+              backgroundColor: '#FFFFFF',
+              color: '#0F172A',
+              border: '2px solid #38BDF8',
             }}
           >
-            <Maximize2 className="w-2.5 h-2.5" />
+            <Maximize2 className="w-3 h-3" />
           </button>
         </>
       )}

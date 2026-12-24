@@ -1,23 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
-  ArrowDownToLine,
-  ArrowUpToLine,
   Calendar,
   ChevronDown,
   Download,
   Eraser,
   FileText,
+  Film,
   ImageDown,
   ImageOff,
   ImagePlus,
   LayoutGrid,
   Loader2,
   Maximize2,
-  Minimize2,
   Pencil,
   Plus,
-  RotateCcw,
   RotateCw,
   Sparkles,
   Sticker,
@@ -56,8 +53,42 @@ import {
 import { DieCutSticker, getStickerDef } from './visionBoardStickers';
 import { VisionStickerDrawer } from './VisionStickerDrawer';
 import { SheetStickerImage } from './SheetStickerImage';
-import { getSheetStickerDef, type SheetStickerDef } from '../utils/stickerSheetSlicer';
+import { EmotionStickerImage } from './EmotionStickerImage';
+import {
+  getEmotionSheetStickerDef,
+  getSheetStickerDef,
+  type EmotionSheetStickerDef,
+  type SheetStickerDef,
+} from '../utils/stickerSheetSlicer';
+import {
+  deleteSharedCustomStickerFromFirestore,
+  fetchSharedCustomStickersFromFirestore,
+  loadSharedCustomStickersLocal,
+  mergeCustomStickerLists,
+  saveSharedCustomStickerToFirestore,
+  saveSharedCustomStickersLocal,
+} from '../services/customStickersStorage';
 import { markPdfTimeCapsuleExported } from '../services/gamificationCatalog';
+import {
+  BoardFormatToolbar,
+  clampUnlimitedScale,
+  getBoardFontStyleCss,
+  normalizeAngle360,
+  type BoardFontStyle,
+  type BoardTextFormatProps,
+} from './BoardFormatToolbar';
+import { BoardVideoCard } from './BoardVideoCard';
+import { AddBoardVideoModal } from './AddBoardVideoModal';
+import {
+  deleteLocalBoardVideoIfIdb,
+  type ProcessedBoardVideo,
+} from '../services/boardMediaService';
+import {
+  captureLiveVideoSnapshots,
+  isDarkBoardTheme,
+  prepareClonedBoardForExport,
+  waitForExportFonts,
+} from '../utils/boardExportHelper';
 
 interface MyDreamsViewProps {
   cardClass: string;
@@ -101,24 +132,23 @@ const DREAM_CATEGORIES: Array<{ id: DreamCategory | 'all'; label: string; gradie
   { id: 'travel', label: 'Travel Bucket List', gradient: 'linear-gradient(135deg, #14B8A6, #0EA5E9)' },
 ];
 
-const CAPTION_FONTS: Array<{ id: CaptionFontStyle; label: string; family: string }> = [
-  { id: 'handwritten', label: 'Handwritten', family: '"Caveat", "Segoe Script", "Comic Sans MS", cursive' },
-  { id: 'serif', label: 'Serif', family: 'Georgia, "Times New Roman", serif' },
-  { id: 'sans', label: 'Sans', family: 'system-ui, -apple-system, sans-serif' },
-  { id: 'mono', label: 'Typewriter', family: '"Courier New", ui-monospace, monospace' },
+const CAPTION_FONTS: Array<{ id: CaptionFontStyle; label: string; family: string; weight?: number }> = [
+  { id: 'handwritten', label: 'Handwritten', family: '"Caveat", "Segoe Script", "Comic Sans MS", cursive', weight: 600 },
+  { id: 'sans', label: 'Clean Sans', family: 'system-ui, -apple-system, sans-serif', weight: 500 },
+  { id: 'bold', label: 'Bold', family: 'system-ui, -apple-system, sans-serif', weight: 800 },
+  { id: 'serif', label: 'Serif', family: 'Georgia, "Times New Roman", serif', weight: 600 },
+  { id: 'mono', label: 'Typewriter', family: '"Courier New", ui-monospace, monospace', weight: 600 },
 ];
 
-const CAPTION_COLORS = [
-  { id: '#1E293B', label: 'Ink' },
-  { id: '#7C2D12', label: 'Sepia' },
-  { id: '#BE185D', label: 'Rose' },
-  { id: '#1D4ED8', label: 'Cobalt' },
-  { id: '#065F46', label: 'Forest' },
-  { id: '#FFFFFF', label: 'White' },
-];
+function getCaptionFontMeta(font?: CaptionFontStyle): { family: string; weight: number } {
+  const found = CAPTION_FONTS.find((f) => f.id === font) || CAPTION_FONTS[0];
+  return { family: found.family, weight: found.weight ?? 600 };
+}
 
-function getCaptionFontFamily(font?: CaptionFontStyle): string {
-  return CAPTION_FONTS.find((f) => f.id === font)?.family || CAPTION_FONTS[0].family;
+function toBoardFontStyle(font?: CaptionFontStyle): BoardFontStyle {
+  if (font === 'sans') return 'sans';
+  if (font === 'bold') return 'bold';
+  return 'handwritten';
 }
 
 function isWritableLabel(label?: string): boolean {
@@ -183,63 +213,6 @@ function getThemePdfBgHex(universeId: UniverseId, fallbackHex: string): string {
     default:
       return fallbackHex || '#1E293B';
   }
-}
-
-function sanitizeCssColorFunctions(
-  value: string,
-  probeCtx: CanvasRenderingContext2D | null
-): string {
-  if (!probeCtx || !/oklch\(|oklab\(|color-mix\(|\blab\(|\blch\(/i.test(value)) {
-    return value;
-  }
-
-  let out = '';
-  let i = 0;
-  const regex = /(oklch|oklab|color-mix|lab|lch)\(/gi;
-
-  while (i < value.length) {
-    regex.lastIndex = i;
-    const match = regex.exec(value);
-    if (!match) {
-      out += value.slice(i);
-      break;
-    }
-    const start = match.index;
-    out += value.slice(i, start);
-
-    let depth = 0;
-    let end = start + match[0].length - 1;
-    for (let j = end; j < value.length; j++) {
-      if (value[j] === '(') depth++;
-      else if (value[j] === ')') {
-        depth--;
-        if (depth === 0) {
-          end = j;
-          break;
-        }
-      }
-    }
-
-    const token = value.slice(start, end + 1);
-    try {
-      probeCtx.clearRect(0, 0, 1, 1);
-      probeCtx.fillStyle = 'rgba(0,0,0,0)';
-      probeCtx.fillStyle = token;
-      probeCtx.fillRect(0, 0, 1, 1);
-      const data = probeCtx.getImageData(0, 0, 1, 1).data;
-      const a = data[3] / 255;
-      out +=
-        a >= 0.996
-          ? `rgb(${data[0]}, ${data[1]}, ${data[2]})`
-          : `rgba(${data[0]}, ${data[1]}, ${data[2]}, ${a.toFixed(3)})`;
-    } catch {
-      out += 'rgba(128, 128, 128, 0.25)';
-    }
-
-    i = end + 1;
-  }
-
-  return out;
 }
 
 function buildPdfMeta(
@@ -320,18 +293,22 @@ function buildPdfMeta(
 function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return Boolean(
-    target.closest('button, input, textarea, select, label, a, form, [data-no-drag="true"]')
+    target.closest(
+      'button, input, textarea, select, label, a, form, video, iframe, [data-no-drag="true"]'
+    )
   );
 }
 
 export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonClass }) => {
   const { user, goals, addGoal, editGoal, setGoalProgress, removeGoal } = useAuth();
   const { theme, playThemeTapSound, notify } = useTheme();
+  const darkBoard = isDarkBoardTheme(theme.id);
 
   const [categoryFilter, setCategoryFilter] = useState<DreamCategory | 'all'>('all');
   const [showArchived, setShowArchived] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [stickerDrawerOpen, setStickerDrawerOpen] = useState(false);
+  const [videoModalOpen, setVideoModalOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
@@ -411,19 +388,30 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     } catch {
       // ignore
     }
+    const sharedLocal = loadSharedCustomStickersLocal(user.uid);
+    local.customStickers = mergeCustomStickerLists(local.customStickers, sharedLocal);
     setCanvasState(local);
 
     let cancelled = false;
-    void fetchVisionBoardFromFirestore(user.uid).then((remote) => {
-      if (cancelled || !remote) return;
+    void Promise.all([
+      fetchVisionBoardFromFirestore(user.uid),
+      fetchSharedCustomStickersFromFirestore(user.uid),
+    ]).then(([remote, sharedRemote]) => {
+      if (cancelled) return;
+      if (!remote && sharedRemote.length === 0) return;
       setCanvasState((prev) => {
+        const mergedCustom = mergeCustomStickerLists(
+          sharedRemote,
+          remote?.customStickers,
+          prev.customStickers
+        );
         const merged: VisionBoardCanvasState = {
-          dreamLayouts: { ...prev.dreamLayouts, ...remote.dreamLayouts },
-          items: remote.items.length > 0 ? remote.items : prev.items,
-          customStickers:
-            remote.customStickers.length > 0 ? remote.customStickers : prev.customStickers,
+          dreamLayouts: remote ? { ...prev.dreamLayouts, ...remote.dreamLayouts } : prev.dreamLayouts,
+          items: remote && remote.items.length > 0 ? remote.items : prev.items,
+          customStickers: mergedCustom,
         };
         saveVisionBoardLocal(user.uid, merged);
+        saveSharedCustomStickersLocal(user.uid, mergedCustom);
         return merged;
       });
     });
@@ -519,19 +507,26 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     return maxZ;
   }, []);
 
-  // Compute dynamic freeform canvas height so no card or sticker ever gets clipped!
+  // Compute dynamic freeform canvas height (uncapped so large scaled cards/videos/text boxes never clip)
   const canvasHeight = useMemo(() => {
     let maxBottom = 660;
     displayedGoals.forEach((g, idx) => {
       const l = getDreamLayout(g.id, idx);
-      const cardEstH = expandedId === g.id ? 540 : 410;
+      const scale = l.scale ?? 1;
+      const cardEstH = (expandedId === g.id ? 540 : 420) * scale;
       if (l.y + cardEstH > maxBottom) maxBottom = l.y + cardEstH;
     });
     canvasState.items.forEach((it) => {
-      const itemBottom = it.y + Math.round(135 * it.scale) + 60;
+      const baseH =
+        it.kind === 'video'
+          ? (it.height || 190) + 56
+          : it.kind === 'text-box'
+            ? 150
+            : 135;
+      const itemBottom = it.y + Math.round(baseH * it.scale) + 70;
       if (itemBottom > maxBottom) maxBottom = itemBottom;
     });
-    return Math.max(660, Math.min(3400, maxBottom + 36));
+    return Math.max(660, Math.ceil(maxBottom + 80));
   }, [displayedGoals, getDreamLayout, expandedId, canvasState.items]);
 
   /* ==========================================================================
@@ -599,8 +594,37 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
 
     const onMove = (ev: PointerEvent) => {
       const curAngle = Math.atan2(ev.clientY - cy, ev.clientX - cx) * (180 / Math.PI);
-      const nextRot = Math.max(-45, Math.min(45, initialLayout.rotation + (curAngle - startAngle)));
-      latestLayout = { ...latestLayout, rotation: Number(nextRot.toFixed(1)) };
+      const nextRot = normalizeAngle360(initialLayout.rotation + (curAngle - startAngle));
+      latestLayout = { ...latestLayout, rotation: nextRot };
+      updateCanvasAndCache((prev) => ({
+        ...prev,
+        dreamLayouts: { ...prev.dreamLayouts, [goalId]: latestLayout },
+      }));
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (user) void saveDreamLayoutToFirestore(user.uid, goalId, latestLayout);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const startScaleDream = (goalId: string, idx: number, e: React.PointerEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const initialLayout = { ...getDreamLayout(goalId, idx) };
+    const originScale = initialLayout.scale ?? 1;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let latestLayout = initialLayout;
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = (ev.clientX - startX + (ev.clientY - startY)) * 0.55;
+      const nextScale = clampUnlimitedScale(originScale + delta / 180);
+      latestLayout = { ...latestLayout, scale: nextScale };
       updateCanvasAndCache((prev) => ({
         ...prev,
         dreamLayouts: { ...prev.dreamLayouts, [goalId]: latestLayout },
@@ -672,8 +696,36 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
 
     const onMove = (ev: PointerEvent) => {
       const curAngle = Math.atan2(ev.clientY - cy, ev.clientX - cx) * (180 / Math.PI);
-      const nextRot = ((item.rotation + (curAngle - startAngle) + 540) % 360) - 180;
-      latestItem = { ...latestItem, rotation: Number(nextRot.toFixed(1)) };
+      const nextRot = normalizeAngle360(item.rotation + (curAngle - startAngle));
+      latestItem = { ...latestItem, rotation: nextRot };
+      updateCanvasAndCache((prev) => ({
+        ...prev,
+        items: prev.items.map((it) => (it.id === item.id ? latestItem : it)),
+      }));
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (user) void saveCanvasItemToFirestore(user.uid, latestItem);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const startScaleStickerItem = (item: CanvasStickerItem, e: React.PointerEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const originScale = item.scale;
+    let latestItem = { ...item };
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = (ev.clientX - startX + (ev.clientY - startY)) * 0.55;
+      const nextScale = clampUnlimitedScale(originScale + delta / 180);
+      latestItem = { ...latestItem, scale: nextScale };
       updateCanvasAndCache((prev) => ({
         ...prev,
         items: prev.items.map((it) => (it.id === item.id ? latestItem : it)),
@@ -697,26 +749,31 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
   const mutateDreamLayout = (
     goalId: string,
     idx: number,
-    patch: Partial<DreamCanvasLayout>
+    patch: Partial<DreamCanvasLayout>,
+    commitRemote = true
   ) => {
-    playThemeTapSound();
+    if (commitRemote) playThemeTapSound();
     const current = getDreamLayout(goalId, idx);
     const updated: DreamCanvasLayout = { ...current, ...patch };
     updateCanvasAndCache((prev) => ({
       ...prev,
       dreamLayouts: { ...prev.dreamLayouts, [goalId]: updated },
     }));
-    if (user) void saveDreamLayoutToFirestore(user.uid, goalId, updated);
+    if (commitRemote && user) void saveDreamLayoutToFirestore(user.uid, goalId, updated);
   };
 
-  const mutateStickerItem = (item: CanvasStickerItem, patch: Partial<CanvasStickerItem>) => {
-    playThemeTapSound();
+  const mutateStickerItem = (
+    item: CanvasStickerItem,
+    patch: Partial<CanvasStickerItem>,
+    commitRemote = true
+  ) => {
+    if (commitRemote) playThemeTapSound();
     const updated: CanvasStickerItem = { ...item, ...patch };
     updateCanvasAndCache((prev) => ({
       ...prev,
       items: prev.items.map((it) => (it.id === item.id ? updated : it)),
     }));
-    if (user) void saveCanvasItemToFirestore(user.uid, updated);
+    if (commitRemote && user) void saveCanvasItemToFirestore(user.uid, updated);
   };
 
   const handleTidyBoard = () => {
@@ -729,24 +786,30 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
       if (user) void saveDreamLayoutToFirestore(user.uid, g.id, updatedLayouts[g.id]);
     });
     updateCanvasAndCache((prev) => ({ ...prev, dreamLayouts: updatedLayouts }));
-    notify('Board neatly arranged', 'Drag any card or sticker anywhere freely.', 'info');
+    notify('Board neatly arranged', 'Drag, rotate (0°–360°), or resize freely.', 'info');
   };
 
   /* ==========================================================================
-     STICKER, BADGE, EMOJI & CUSTOM PHOTO STICKER ACTIONS
+     STICKER, BADGE, EMOJI, FREE TEXT, VIDEO & CUSTOM PHOTO STICKER ACTIONS
      ========================================================================== */
 
-  const dropCanvasItem = (partial: Omit<CanvasStickerItem, 'id' | 'x' | 'y' | 'rotation' | 'zIndex' | 'scale'> & { scale?: number }) => {
+  const dropCanvasItem = (
+    partial: Omit<CanvasStickerItem, 'id' | 'x' | 'y' | 'rotation' | 'zIndex' | 'scale'> & {
+      scale?: number;
+    }
+  ): CanvasStickerItem => {
     playThemeTapSound();
     const offset = (canvasStateRef.current.items.length % 7) * 26;
-    const centerX = Math.max(36, Math.min(canvasWidth - 150, Math.round(canvasWidth * 0.42) + offset - 70));
-    const dropY = 48 + (canvasStateRef.current.items.length % 5) * 34;
-    const tilts = [-6, 5, -3, 7, -4, 3];
+    const centerX = Math.max(
+      36,
+      Math.min(canvasWidth - 180, Math.round(canvasWidth * 0.38) + offset - 70)
+    );
+    const dropY = 54 + (canvasStateRef.current.items.length % 5) * 34;
     const newItem: CanvasStickerItem = {
       id: `vitem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       x: centerX,
       y: dropY,
-      rotation: tilts[canvasStateRef.current.items.length % tilts.length],
+      rotation: 0,
       zIndex: getMaxZIndex() + 1,
       scale: partial.scale ?? 1,
       ...partial,
@@ -758,6 +821,37 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     }));
     setSelected({ type: 'item', id: newItem.id });
     if (user) void saveCanvasItemToFirestore(user.uid, newItem);
+    return newItem;
+  };
+
+  const handleAddTextBox = () => {
+    const created = dropCanvasItem({
+      kind: 'text-box',
+      width: 240,
+      text: 'Type your dream affirmation...',
+      color: darkBoard ? '#F5F0E8' : '#1A1A1A',
+      fontSize: 24,
+      fontFamily: 'handwritten',
+      bgColor: 'transparent',
+      scale: 1,
+    });
+    setEditingCaptionItemId(created.id);
+    notify('Text box added', 'Type directly or pick any color & font above!', 'success');
+  };
+
+  const handleVideoReady = (video: ProcessedBoardVideo) => {
+    dropCanvasItem({
+      kind: 'video',
+      width: 320,
+      height: 190,
+      src: video.src,
+      videoSourceType: video.videoSourceType,
+      posterUrl: video.posterUrl,
+      youtubeId: video.youtubeId,
+      title: video.title,
+      scale: 1,
+    });
+    notify('Video pinned to Vision Board!', video.title, 'success');
   };
 
   const handleAddSheetSticker = (def: SheetStickerDef) => {
@@ -780,6 +874,17 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
         : def.label,
       'success'
     );
+  };
+
+  const handleAddEmotionSticker = (def: EmotionSheetStickerDef) => {
+    dropCanvasItem({
+      kind: 'emotion-sticker',
+      emotionStickerId: def.id,
+      themeId: def.universeId,
+      label: def.label,
+      scale: 1.05,
+    });
+    notify('Sticker pinned to board', def.label, 'success');
   };
 
   const handleAddThemeSticker = (stickerId: string, themeId: UniverseId) => {
@@ -815,20 +920,35 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     notify('Emoji sticker added', emoji, 'success');
   };
 
-  const handleCreateCustomSticker = (asset: CustomStickerAsset) => {
-    updateCanvasAndCache((prev) => ({
-      ...prev,
-      customStickers: [asset, ...prev.customStickers].slice(0, 40),
-    }));
-    if (user) void saveCustomStickerToFirestore(user.uid, asset);
-    dropCanvasItem({
-      kind: 'custom-photo',
-      customStickerId: asset.id,
-      dataUrl: asset.dataUrl,
-      label: asset.label,
-      scale: 1.05,
+  const handleCreateCustomSticker = (asset: CustomStickerAsset, dropImmediately = true) => {
+    updateCanvasAndCache((prev) => {
+      const nextCustom = mergeCustomStickerLists([asset], prev.customStickers).slice(0, 60);
+      if (user) saveSharedCustomStickersLocal(user.uid, nextCustom);
+      return {
+        ...prev,
+        customStickers: nextCustom,
+      };
     });
-    notify('Custom photo sticker created', 'Pinned on your board & saved to My Stickers!', 'success');
+    if (user) {
+      void saveCustomStickerToFirestore(user.uid, asset);
+      void saveSharedCustomStickerToFirestore(user.uid, asset);
+    }
+    if (dropImmediately) {
+      dropCanvasItem({
+        kind: 'custom-photo',
+        customStickerId: asset.id,
+        dataUrl: asset.dataUrl,
+        label: asset.label,
+        scale: 1.05,
+      });
+    }
+    notify(
+      'Custom sticker saved',
+      dropImmediately
+        ? 'Pinned on your board & saved to My Stickers (available on both boards)!'
+        : 'Saved to My Stickers (available on both Memories & Vision Board)!',
+      'success'
+    );
   };
 
   const handleReuseCustomSticker = (asset: CustomStickerAsset) => {
@@ -844,11 +964,18 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
 
   const handleDeleteCustomSticker = (assetId: string) => {
     playThemeTapSound();
-    updateCanvasAndCache((prev) => ({
-      ...prev,
-      customStickers: prev.customStickers.filter((c) => c.id !== assetId),
-    }));
-    if (user) void deleteCustomStickerFromFirestore(user.uid, assetId);
+    updateCanvasAndCache((prev) => {
+      const nextCustom = prev.customStickers.filter((c) => c.id !== assetId);
+      if (user) saveSharedCustomStickersLocal(user.uid, nextCustom);
+      return {
+        ...prev,
+        customStickers: nextCustom,
+      };
+    });
+    if (user) {
+      void deleteCustomStickerFromFirestore(user.uid, assetId);
+      void deleteSharedCustomStickerFromFirestore(user.uid, assetId);
+    }
     notify('Removed from My Stickers', undefined, 'info');
   };
 
@@ -978,13 +1105,16 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
         notify('Removed from vision board', deletedTitle, 'info');
       } else {
         const itemId = pendingDelete.item.id;
+        if (pendingDelete.item.kind === 'video' && pendingDelete.item.src) {
+          void deleteLocalBoardVideoIfIdb(pendingDelete.item.src);
+        }
         updateCanvasAndCache((prev) => ({
           ...prev,
           items: prev.items.filter((it) => it.id !== itemId),
         }));
         if (user) void deleteCanvasItemFromFirestore(user.uid, itemId);
         if (selected?.type === 'item' && selected.id === itemId) setSelected(null);
-        notify('Sticker removed from board', undefined, 'info');
+        notify('Item removed from board', undefined, 'info');
       }
       setPendingDelete(null);
     } catch (err) {
@@ -1106,11 +1236,13 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
       );
-      await new Promise((r) => setTimeout(r, 150));
+      await waitForExportFonts();
+      await new Promise((r) => setTimeout(r, 140));
 
       const targetEl = boardRef.current;
       if (!targetEl) throw new Error('Vision board canvas is not ready.');
 
+      const videoSnapshots = captureLiveVideoSnapshots(targetEl);
       const { default: html2canvas } = await import('html2canvas');
 
       const bgHex = getThemePdfBgHex(theme.id, theme.palette.surfaceAlt);
@@ -1135,47 +1267,12 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
           clonedEl.style.minHeight = `${captureH}px`;
           clonedEl.style.overflow = 'visible';
 
-          clonedEl.querySelectorAll<HTMLElement>('[data-pdf-hide="true"]').forEach((el) => {
-            el.style.display = 'none';
+          prepareClonedBoardForExport({
+            clonedDoc,
+            clonedEl,
+            universeId: theme.id,
+            videoSnapshots,
           });
-
-          const probeCanvas = document.createElement('canvas');
-          probeCanvas.width = 1;
-          probeCanvas.height = 1;
-          const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
-          const view = clonedDoc.defaultView;
-
-          if (view && probeCtx) {
-            const props: Array<keyof CSSStyleDeclaration> = [
-              'color',
-              'backgroundColor',
-              'borderTopColor',
-              'borderRightColor',
-              'borderBottomColor',
-              'borderLeftColor',
-              'outlineColor',
-              'boxShadow',
-              'backgroundImage',
-            ];
-
-            const nodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll<HTMLElement>('*'))];
-            for (const node of nodes) {
-              const cs = view.getComputedStyle(node);
-              for (const prop of props) {
-                const rawVal = cs[prop];
-                if (
-                  typeof rawVal === 'string' &&
-                  /oklch\(|oklab\(|color-mix\(|\blab\(|\blch\(/i.test(rawVal)
-                ) {
-                  (node.style as unknown as Record<string, string>)[prop as string] =
-                    sanitizeCssColorFunctions(rawVal, probeCtx);
-                }
-              }
-              if (cs.backdropFilter && cs.backdropFilter !== 'none') {
-                node.style.backdropFilter = 'none';
-              }
-            }
-          }
         },
       });
 
@@ -1238,95 +1335,38 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
       const layout = getDreamLayout(goal.id, idx);
 
       return (
-        <div
-          data-pdf-hide="true"
-          data-no-drag="true"
-          className="sticky top-2 z-50 mx-auto mb-3 w-fit max-w-full flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-xl shadow-xl"
-          style={{
-            backgroundColor: 'rgba(15, 23, 42, 0.94)',
-            color: '#F8FAFC',
-            border: '1px solid rgba(255, 255, 255, 0.2)',
-          }}
-        >
-          <span className="text-[11px] font-bold px-1.5 max-w-[140px] truncate text-[#FDE68A]">
-            {goal.title}
-          </span>
-          <span className="w-px h-4 bg-white/20 mx-0.5" />
-          <button
-            type="button"
-            onClick={() =>
-              mutateDreamLayout(goal.id, idx, {
-                rotation: Math.max(-45, Number((layout.rotation - 5).toFixed(1))),
-              })
-            }
-            title="Tilt left (-5°)"
-            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            -5°
-          </button>
-          <button
-            type="button"
-            onClick={() => mutateDreamLayout(goal.id, idx, { rotation: 0 })}
-            title="Reset tilt to 0°"
-            className="px-1.5 py-1 rounded text-[11px] era-mono font-bold hover:bg-white/15"
-          >
-            {Math.round(layout.rotation)}°
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              mutateDreamLayout(goal.id, idx, {
-                rotation: Math.min(45, Number((layout.rotation + 5).toFixed(1))),
-              })
-            }
-            title="Tilt right (+5°)"
-            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-          >
-            <RotateCw className="w-3.5 h-3.5" />
-            +5°
-          </button>
-          <span className="w-px h-4 bg-white/20 mx-0.5" />
-          <button
-            type="button"
-            onClick={() => mutateDreamLayout(goal.id, idx, { zIndex: getMaxZIndex() + 1 })}
-            title="Bring to front"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-          >
-            <ArrowUpToLine className="w-3.5 h-3.5" />
-            Front
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              mutateDreamLayout(goal.id, idx, { zIndex: Math.max(1, layout.zIndex - 3) })
-            }
-            title="Send backward"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-          >
-            <ArrowDownToLine className="w-3.5 h-3.5" />
-            Back
-          </button>
-          <span className="w-px h-4 bg-white/20 mx-0.5" />
-          <button
-            type="button"
-            onClick={() => openEditModal(goal)}
-            title="Edit dream"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-            Edit
-          </button>
-          <button
-            type="button"
-            onClick={() => setPendingDelete({ type: 'dream', goal })}
-            title="Delete dream"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-[#FCA5A5] hover:bg-red-500/25"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Delete
-          </button>
-        </div>
+        <BoardFormatToolbar
+          title={goal.title}
+          rotation={layout.rotation}
+          scale={layout.scale ?? 1}
+          onChangeRotation={(deg, commit) =>
+            mutateDreamLayout(goal.id, idx, { rotation: normalizeAngle360(deg) }, commit)
+          }
+          onChangeScale={(sc, commit) =>
+            mutateDreamLayout(goal.id, idx, { scale: clampUnlimitedScale(sc) }, commit)
+          }
+          onBringFront={() =>
+            mutateDreamLayout(goal.id, idx, { zIndex: getMaxZIndex() + 1 }, true)
+          }
+          onSendBack={() =>
+            mutateDreamLayout(goal.id, idx, { zIndex: Math.max(1, layout.zIndex - 3) }, true)
+          }
+          onDelete={() => setPendingDelete({ type: 'dream', goal })}
+          extraActions={
+            <>
+              <span className="w-px h-4 bg-white/20" />
+              <button
+                type="button"
+                onClick={() => openEditModal(goal)}
+                title="Edit dream"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Edit
+              </button>
+            </>
+          }
+        />
       );
     }
 
@@ -1334,223 +1374,152 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
     if (!item) return null;
 
     const itemName =
-      item.kind === 'badge'
-        ? OFFICIAL_ENAMEL_BADGES.find((b) => b.universeId === item.badgeUniverseId)?.title || 'Badge'
-        : item.kind === 'sheet-sticker'
-          ? getSheetStickerDef(item.sheetStickerId)?.label || item.label || 'Sticker'
-          : item.kind === 'theme-sticker'
-            ? getStickerDef(item.stickerId)?.label || 'Sticker'
-            : item.kind === 'emoji'
-              ? `${item.emoji} Sticker`
-              : item.label || 'Photo Sticker';
+      item.kind === 'text-box'
+        ? 'Text Box'
+        : item.kind === 'video'
+          ? item.title || 'Video'
+          : item.kind === 'badge'
+            ? OFFICIAL_ENAMEL_BADGES.find((b) => b.universeId === item.badgeUniverseId)?.title ||
+              'Badge'
+            : item.kind === 'sheet-sticker'
+              ? getSheetStickerDef(item.sheetStickerId)?.label || item.label || 'Sticker'
+              : item.kind === 'emotion-sticker'
+                ? (item.emotionStickerId && getEmotionSheetStickerDef(item.emotionStickerId)?.label) ||
+                  item.label ||
+                  'Emotion Sticker'
+                : item.kind === 'theme-sticker'
+                  ? getStickerDef(item.stickerId)?.label || 'Sticker'
+                  : item.kind === 'emoji'
+                    ? `${item.emoji} Sticker`
+                    : item.label || 'Photo Sticker';
 
     const captionOpen = editingCaptionItemId === item.id;
+    const isTextBox = item.kind === 'text-box';
+    const isVideo = item.kind === 'video';
+    const showStickerTextFormat =
+      !isTextBox && !isVideo && (captionOpen || Boolean(item.caption) || Boolean(item.writable));
+
+    const textFormat: BoardTextFormatProps | undefined = isTextBox
+      ? {
+          color: item.color || (darkBoard ? '#F5F0E8' : '#1A1A1A'),
+          fontSize: item.fontSize ?? 24,
+          fontFamily: item.fontFamily || 'handwritten',
+          bgColor: item.bgColor || 'transparent',
+          showBgToggle: true,
+          onChangeColor: (c) => mutateStickerItem(item, { color: c }, true),
+          onChangeFontSize: (fs) => mutateStickerItem(item, { fontSize: fs }, true),
+          onChangeFontFamily: (ff) => mutateStickerItem(item, { fontFamily: ff }, true),
+          onChangeBgColor: (bg) => mutateStickerItem(item, { bgColor: bg }, true),
+        }
+      : showStickerTextFormat
+        ? {
+            color: item.captionColor || '#1A1A1A',
+            fontSize: item.fontSize ?? 15,
+            fontFamily: toBoardFontStyle(item.captionFont),
+            onChangeColor: (c) => mutateStickerItem(item, { captionColor: c }, true),
+            onChangeFontSize: (fs) => mutateStickerItem(item, { fontSize: fs }, true),
+            onChangeFontFamily: (ff) =>
+              mutateStickerItem(item, { captionFont: ff, fontFamily: ff }, true),
+          }
+        : undefined;
 
     return (
-      <div
-        data-pdf-hide="true"
-        data-no-drag="true"
-        className="sticky top-2 z-50 mx-auto mb-3 w-fit max-w-full flex flex-col items-center gap-1.5"
-      >
-        <div
-          className="w-fit max-w-full flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-xl shadow-xl"
-          style={{
-            backgroundColor: 'rgba(15, 23, 42, 0.94)',
-            color: '#F8FAFC',
-            border: '1px solid rgba(255, 255, 255, 0.2)',
-          }}
-        >
-          <span className="text-[11px] font-bold px-1.5 max-w-[140px] truncate text-[#67E8F9]">
-            {itemName}
-          </span>
-          <span className="w-px h-4 bg-white/20 mx-0.5" />
-          <button
-            type="button"
-            onClick={() => mutateStickerItem(item, { rotation: item.rotation - 10 })}
-            title="Rotate left (-10°)"
-            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => mutateStickerItem(item, { rotation: 0 })}
-            title="Reset rotation"
-            className="px-1.5 py-1 rounded text-[11px] era-mono font-bold hover:bg-white/15"
-          >
-            {Math.round(item.rotation)}°
-          </button>
-          <button
-            type="button"
-            onClick={() => mutateStickerItem(item, { rotation: item.rotation + 10 })}
-            title="Rotate right (+10°)"
-            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-          >
-            <RotateCw className="w-3.5 h-3.5" />
-          </button>
-          <span className="w-px h-4 bg-white/20 mx-0.5" />
-          <button
-            type="button"
-            onClick={() =>
-              mutateStickerItem(item, {
-                scale: Math.max(0.55, Number((item.scale - 0.15).toFixed(2))),
-              })
-            }
-            title="Smaller"
-            className="p-1.5 rounded hover:bg-white/15"
-          >
-            <Minimize2 className="w-3.5 h-3.5" />
-          </button>
-          <span className="text-[11px] era-mono font-bold px-0.5">
-            {Math.round(item.scale * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() =>
-              mutateStickerItem(item, {
-                scale: Math.min(2.4, Number((item.scale + 0.15).toFixed(2))),
-              })
-            }
-            title="Larger"
-            className="p-1.5 rounded hover:bg-white/15"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-          <span className="w-px h-4 bg-white/20 mx-0.5" />
-          <button
-            type="button"
-            onClick={() => setEditingCaptionItemId(captionOpen ? null : item.id)}
-            title="Write or edit caption text on this sticker"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors"
-            style={{
-              backgroundColor: captionOpen ? 'rgba(56, 189, 248, 0.28)' : 'transparent',
-              color: captionOpen || item.caption ? '#7DD3FC' : '#F8FAFC',
-            }}
-          >
-            <Type className="w-3.5 h-3.5" />
-            {item.caption ? 'Edit Text' : 'Add Text'}
-          </button>
-          <span className="w-px h-4 bg-white/20 mx-0.5" />
-          <button
-            type="button"
-            onClick={() => mutateStickerItem(item, { zIndex: getMaxZIndex() + 1 })}
-            title="Bring to front"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-          >
-            <ArrowUpToLine className="w-3.5 h-3.5" />
-            Front
-          </button>
-          <button
-            type="button"
-            onClick={() => mutateStickerItem(item, { zIndex: Math.max(1, item.zIndex - 3) })}
-            title="Send backward"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold hover:bg-white/15"
-          >
-            <ArrowDownToLine className="w-3.5 h-3.5" />
-            Back
-          </button>
-          <span className="w-px h-4 bg-white/20 mx-0.5" />
-          <button
-            type="button"
-            onClick={() => setPendingDelete({ type: 'item', item })}
-            title="Delete sticker"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-[#FCA5A5] hover:bg-red-500/25"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Delete
-          </button>
-        </div>
+      <div className="sticky top-2 z-50 mx-auto mb-3 w-fit max-w-full flex flex-col items-center gap-1.5">
+        <BoardFormatToolbar
+          title={itemName}
+          rotation={item.rotation}
+          scale={item.scale}
+          onChangeRotation={(deg, commit) =>
+            mutateStickerItem(item, { rotation: normalizeAngle360(deg) }, commit)
+          }
+          onChangeScale={(sc, commit) =>
+            mutateStickerItem(item, { scale: clampUnlimitedScale(sc) }, commit)
+          }
+          onBringFront={() =>
+            mutateStickerItem(item, { zIndex: getMaxZIndex() + 1 }, true)
+          }
+          onSendBack={() =>
+            mutateStickerItem(item, { zIndex: Math.max(1, item.zIndex - 3) }, true)
+          }
+          onDelete={() => setPendingDelete({ type: 'item', item })}
+          extraActions={
+            !isVideo ? (
+              <>
+                <span className="w-px h-4 bg-white/20" />
+                <button
+                  type="button"
+                  onClick={() => setEditingCaptionItemId(captionOpen ? null : item.id)}
+                  title={isTextBox ? 'Edit text box' : 'Write or edit caption on this sticker'}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors"
+                  style={{
+                    backgroundColor: captionOpen ? 'rgba(56, 189, 248, 0.28)' : 'transparent',
+                    color: captionOpen || item.caption || isTextBox ? '#7DD3FC' : '#F8FAFC',
+                  }}
+                >
+                  <Type className="w-3.5 h-3.5" />
+                  {isTextBox ? (captionOpen ? 'Done' : 'Edit Text') : item.caption ? 'Edit Text' : 'Add Text'}
+                </button>
+              </>
+            ) : undefined
+          }
+          textFormat={textFormat}
+        />
 
-        {/* Inline Writable Sticker Caption Editor Popover */}
-        {captionOpen && (
+        {/* Inline Writable Sticker Caption Input Popover (for stickers only; text-box edits directly inline!) */}
+        {captionOpen && !isTextBox && !isVideo && (
           <div
-            className="w-full max-w-md p-2.5 rounded-xl shadow-2xl flex flex-col gap-2"
+            data-pdf-hide="true"
+            data-no-drag="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="w-full max-w-md p-2.5 rounded-xl shadow-2xl flex items-center gap-1.5"
             style={{
               backgroundColor: 'rgba(15, 23, 42, 0.96)',
               color: '#F8FAFC',
               border: '1px solid rgba(56, 189, 248, 0.45)',
             }}
           >
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                maxLength={80}
-                autoFocus
-                value={item.caption || ''}
-                onChange={(e) => mutateStickerItem(item, { caption: e.target.value })}
-                placeholder="Write a caption, goal date, or note on this sticker..."
-                className="flex-1 px-2.5 py-1.5 text-xs rounded-lg outline-none"
-                style={{
-                  backgroundColor: 'rgba(255, 255, 255, 0.1)',
-                  color: '#FFFFFF',
-                  border: '1px solid rgba(255, 255, 255, 0.2)',
-                }}
-              />
-              {item.caption && (
-                <button
-                  type="button"
-                  onClick={() => mutateStickerItem(item, { caption: '' })}
-                  title="Clear text"
-                  className="px-2 py-1.5 rounded-lg text-[11px] font-semibold text-[#FCA5A5] hover:bg-white/10"
-                >
-                  Clear
-                </button>
-              )}
+            <input
+              type="text"
+              maxLength={80}
+              autoFocus
+              value={item.caption || ''}
+              onChange={(e) => mutateStickerItem(item, { caption: e.target.value }, false)}
+              onBlur={() => mutateStickerItem(item, {}, true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  mutateStickerItem(item, {}, true);
+                  setEditingCaptionItemId(null);
+                }
+              }}
+              placeholder="Write a caption, goal date, or note on this sticker..."
+              className="flex-1 px-2.5 py-1.5 text-xs rounded-lg outline-none"
+              style={{
+                backgroundColor: 'rgba(255, 255, 255, 0.1)',
+                color: '#FFFFFF',
+                border: '1px solid rgba(255, 255, 255, 0.2)',
+              }}
+            />
+            {item.caption && (
               <button
                 type="button"
-                onClick={() => setEditingCaptionItemId(null)}
-                className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold"
-                style={{ backgroundColor: '#38BDF8', color: '#0F172A' }}
+                onClick={() => mutateStickerItem(item, { caption: '' }, true)}
+                title="Clear text"
+                className="px-2 py-1.5 rounded-lg text-[11px] font-semibold text-[#FCA5A5] hover:bg-white/10"
               >
-                Done
+                Clear
               </button>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {/* Font Style Picker */}
-              <div className="flex items-center gap-1">
-                {CAPTION_FONTS.map((f) => {
-                  const active = (item.captionFont || 'handwritten') === f.id;
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => mutateStickerItem(item, { captionFont: f.id })}
-                      className="px-2 py-0.5 rounded text-[10px] font-semibold"
-                      style={{
-                        fontFamily: f.family,
-                        backgroundColor: active ? '#38BDF8' : 'rgba(255, 255, 255, 0.1)',
-                        color: active ? '#0F172A' : '#E2E8F0',
-                      }}
-                    >
-                      {f.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Ink Color Swatches */}
-              <div className="flex items-center gap-1.5">
-                {CAPTION_COLORS.map((c) => {
-                  const active = (item.captionColor || '#1E293B') === c.id;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      title={c.label}
-                      aria-label={`Text color ${c.label}`}
-                      onClick={() => mutateStickerItem(item, { captionColor: c.id })}
-                      className="w-4 h-4 rounded-full transition-transform"
-                      style={{
-                        backgroundColor: c.id,
-                        border: active ? '2px solid #38BDF8' : '1.5px solid rgba(255,255,255,0.55)',
-                        transform: active ? 'scale(1.18)' : 'scale(1)',
-                      }}
-                    />
-                  );
-                })}
-              </div>
-            </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                mutateStickerItem(item, {}, true);
+                setEditingCaptionItemId(null);
+              }}
+              className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold"
+              style={{ backgroundColor: '#38BDF8', color: '#0F172A' }}
+            >
+              Done
+            </button>
           </div>
         )}
       </div>
@@ -1566,12 +1535,47 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
             MY DREAMS · Vision Board
           </h1>
           <p className="text-sm mt-1" style={{ color: 'var(--era-text-secondary)' }}>
-            Drag, tilt, and layer your {theme.vocabulary.goals.toLowerCase()}, drop theme stickers &amp;
-            enamel badges, or turn any photo into a die-cut sticker.
+            Drag, rotate (0°–360°), resize freely, add custom text or videos, and drop theme stickers &amp;
+            enamel badges onto your {theme.vocabulary.goals.toLowerCase()} board.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Free Text Tool */}
+          <button
+            type="button"
+            onClick={handleAddTextBox}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold whitespace-nowrap"
+            style={{
+              backgroundColor: 'var(--era-surface)',
+              color: 'var(--era-text-primary)',
+              border: '1px solid var(--era-border-strong)',
+              borderRadius: 'var(--era-radius-button)',
+            }}
+          >
+            <Type className="w-3.5 h-3.5" style={{ color: 'var(--era-accent)' }} />
+            + Add Text
+          </button>
+
+          {/* Add Video Tool */}
+          <button
+            type="button"
+            onClick={() => {
+              playThemeTapSound();
+              setVideoModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold whitespace-nowrap"
+            style={{
+              backgroundColor: 'var(--era-surface)',
+              color: 'var(--era-text-primary)',
+              border: '1px solid var(--era-border-strong)',
+              borderRadius: 'var(--era-radius-button)',
+            }}
+          >
+            <Film className="w-3.5 h-3.5" style={{ color: 'var(--era-accent)' }} />
+            + Add Video
+          </button>
+
           {/* Collapsible Stickers & Badges Drawer Toggle */}
           <button
             type="button"
@@ -1841,6 +1845,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
         cardClass={cardClass}
         onClose={() => setStickerDrawerOpen(false)}
         onAddSheetSticker={handleAddSheetSticker}
+        onAddEmotionSticker={handleAddEmotionSticker}
         onAddThemeSticker={handleAddThemeSticker}
         onAddBadge={handleAddBadge}
         onAddEmojiSticker={handleAddEmojiSticker}
@@ -2076,12 +2081,12 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                   top: `${layout.y}px`,
                   width: `${cardWidthPx}px`,
                   zIndex: isSelected ? Math.max(layout.zIndex, 45) : layout.zIndex,
-                  transform: `rotate(${layout.rotation}deg)`,
+                  transform: `rotate(${layout.rotation}deg) scale(${layout.scale ?? 1})`,
                   transformOrigin: 'center center',
                   touchAction: 'none',
                 }}
               >
-                {/* Selection Frame & Drag Rotate Knob */}
+                {/* Selection Frame, Full 360° Drag Rotate Knob & Unlimited Corner Resize Handle */}
                 {isSelected && (
                   <>
                     <div
@@ -2095,8 +2100,8 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                       <button
                         type="button"
                         data-no-drag="true"
-                        aria-label="Drag to rotate card"
-                        title="Drag to rotate"
+                        aria-label="Drag to rotate card (0°–360°)"
+                        title="Drag to rotate freely (0°–360°)"
                         onPointerDown={(e) =>
                           startRotateDream(
                             goal.id,
@@ -2105,7 +2110,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                             e
                           )
                         }
-                        className="w-6 h-6 rounded-full flex items-center justify-center shadow-md cursor-ew-resize"
+                        className="w-6 h-6 rounded-full flex items-center justify-center shadow-md cursor-grab"
                         style={{
                           backgroundColor: '#0F172A',
                           color: '#38BDF8',
@@ -2116,6 +2121,22 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                       </button>
                       <span className="w-0.5 h-3 bg-[#38BDF8]" />
                     </div>
+                    <button
+                      type="button"
+                      data-pdf-hide="true"
+                      data-no-drag="true"
+                      aria-label="Drag corner to resize card freely"
+                      title="Drag corner to resize freely (no limit)"
+                      onPointerDown={(e) => startScaleDream(goal.id, idx, e)}
+                      className="absolute -bottom-3 -right-3 z-50 w-6 h-6 rounded-full flex items-center justify-center shadow-md cursor-nwse-resize"
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        color: '#0F172A',
+                        border: '2px solid #38BDF8',
+                      }}
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                    </button>
                   </>
                 )}
 
@@ -2169,11 +2190,17 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
             );
           })}
 
-          {/* Freeform Placed Stickers, Emoji Stickers, Custom Photo Stickers & Enamel Badges */}
+          {/* Freeform Placed Stickers, Text Boxes, Videos, Emoji Stickers, Custom Photo Stickers & Enamel Badges */}
           {canvasState.items.map((item) => {
             const isSelected = !exportingPdf && selected?.type === 'item' && selected.id === item.id;
+            const isTextBox = item.kind === 'text-box';
+            const isVideo = item.kind === 'video';
+            const usesTransformScale = isTextBox || isVideo;
             const basePx = item.kind === 'badge' ? 116 : item.kind === 'custom-photo' ? 116 : 92;
-            const renderedSize = Math.round(basePx * item.scale);
+            const renderedSize = Math.max(20, Math.round(basePx * item.scale));
+            const textFontCss = getBoardFontStyleCss(item.fontFamily || 'handwritten');
+            const captionFontMeta = getCaptionFontMeta(item.captionFont);
+            const isEditingText = !exportingPdf && editingCaptionItemId === item.id;
 
             return (
               <div
@@ -2184,12 +2211,14 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                   left: `${item.x}px`,
                   top: `${item.y}px`,
                   zIndex: isSelected ? Math.max(item.zIndex, 48) : item.zIndex,
-                  transform: `rotate(${item.rotation}deg)`,
+                  transform: usesTransformScale
+                    ? `rotate(${item.rotation}deg) scale(${item.scale})`
+                    : `rotate(${item.rotation}deg)`,
                   transformOrigin: 'center center',
                   touchAction: 'none',
                 }}
               >
-                {/* Selection Outline + Drag Rotate Knob */}
+                {/* Selection Outline + Full 360° Drag Rotate Knob + Unlimited Corner Resize Handle */}
                 {isSelected && (
                   <>
                     <div
@@ -2203,8 +2232,8 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                       <button
                         type="button"
                         data-no-drag="true"
-                        aria-label="Drag to rotate sticker"
-                        title="Drag to rotate"
+                        aria-label="Drag to rotate item (0°–360°)"
+                        title="Drag to rotate freely (0°–360°)"
                         onPointerDown={(e) =>
                           startRotateStickerItem(
                             item,
@@ -2212,7 +2241,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                             e
                           )
                         }
-                        className="w-6 h-6 rounded-full flex items-center justify-center shadow-md cursor-ew-resize"
+                        className="w-6 h-6 rounded-full flex items-center justify-center shadow-md cursor-grab"
                         style={{
                           backgroundColor: '#0F172A',
                           color: '#38BDF8',
@@ -2223,10 +2252,26 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                       </button>
                       <span className="w-0.5 h-3 bg-[#38BDF8]" />
                     </div>
+                    <button
+                      type="button"
+                      data-pdf-hide="true"
+                      data-no-drag="true"
+                      aria-label="Drag corner to resize item freely"
+                      title="Drag corner to resize freely (no limit)"
+                      onPointerDown={(e) => startScaleStickerItem(item, e)}
+                      className="absolute -bottom-3 -right-3 z-50 w-6 h-6 rounded-full flex items-center justify-center shadow-md cursor-nwse-resize"
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        color: '#0F172A',
+                        border: '2px solid #38BDF8',
+                      }}
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                    </button>
                   </>
                 )}
 
-                {/* Quick Hover Delete on Stickers */}
+                {/* Quick Hover Delete */}
                 {!exportingPdf && (
                   <button
                     type="button"
@@ -2236,8 +2281,8 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                       e.stopPropagation();
                       setPendingDelete({ type: 'item', item });
                     }}
-                    aria-label="Delete sticker"
-                    title="Delete sticker"
+                    aria-label="Delete item"
+                    title="Delete item"
                     className={`absolute -top-2 -right-2 z-30 p-1 rounded-full shadow transition-opacity ${
                       isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                     }`}
@@ -2247,22 +2292,129 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                   </button>
                 )}
 
-                {/* Visual Sticker / Badge Payload */}
+                {/* Visual Sticker / Badge / Text Box / Video Payload */}
                 <div
                   className="relative flex flex-col items-center"
                   onDoubleClick={(e) => {
-                    if (exportingPdf) return;
+                    if (exportingPdf || isVideo) return;
                     e.stopPropagation();
                     setSelected({ type: 'item', id: item.id });
                     setEditingCaptionItemId(item.id);
                   }}
                 >
+                  {/* Free Text Box */}
+                  {item.kind === 'text-box' && (
+                    <div
+                      className="relative px-3 py-2 rounded-xl"
+                      style={{
+                        minWidth: `${item.width || 220}px`,
+                        maxWidth: '520px',
+                        backgroundColor:
+                          item.bgColor && item.bgColor !== 'transparent'
+                            ? item.bgColor
+                            : 'transparent',
+                        border:
+                          item.bgColor && item.bgColor !== 'transparent'
+                            ? '1px solid rgba(148, 163, 184, 0.35)'
+                            : '1px solid transparent',
+                        boxShadow:
+                          item.bgColor && item.bgColor !== 'transparent'
+                            ? '0 8px 18px rgba(15, 23, 42, 0.18)'
+                            : 'none',
+                        overflow: 'visible',
+                      }}
+                    >
+                      {isEditingText ? (
+                        <div className="space-y-1.5" data-pdf-hide="true" data-no-drag="true">
+                          <textarea
+                            rows={3}
+                            autoFocus
+                            value={item.text || ''}
+                            onChange={(e) =>
+                              mutateStickerItem(item, { text: e.target.value }, false)
+                            }
+                            onBlur={() => mutateStickerItem(item, {}, true)}
+                            placeholder="Type your custom text..."
+                            className="w-full min-w-[200px] p-2 rounded-lg outline-none resize-both"
+                            style={{
+                              fontFamily: textFontCss.fontFamily,
+                              fontWeight: textFontCss.fontWeight,
+                              fontSize: `${item.fontSize ?? 24}px`,
+                              color: item.color || (darkBoard ? '#F5F0E8' : '#1A1A1A'),
+                              backgroundColor:
+                                item.bgColor && item.bgColor !== 'transparent'
+                                  ? item.bgColor
+                                  : darkBoard
+                                    ? 'rgba(15, 23, 42, 0.72)'
+                                    : 'rgba(255, 255, 255, 0.85)',
+                              border: '1px solid #38BDF8',
+                              lineHeight: 1.4,
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              mutateStickerItem(item, {}, true);
+                              setEditingCaptionItemId(null);
+                            }}
+                            className="px-2.5 py-1 text-[10px] font-bold rounded bg-sky-400 text-slate-950"
+                          >
+                            Done
+                          </button>
+                        </div>
+                      ) : (
+                        <p
+                          data-export-text="true"
+                          className="whitespace-pre-wrap break-words"
+                          style={{
+                            fontFamily: textFontCss.fontFamily,
+                            fontWeight: textFontCss.fontWeight,
+                            fontSize: `${item.fontSize ?? 24}px`,
+                            color: item.color || (darkBoard ? '#F5F0E8' : '#1A1A1A'),
+                            lineHeight: 1.4,
+                            paddingBottom: '8px',
+                            overflow: 'visible',
+                          }}
+                        >
+                          {item.text || 'Double-click to type...'}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Video Card */}
+                  {item.kind === 'video' && item.src && (
+                    <BoardVideoCard
+                      id={item.id}
+                      src={item.src}
+                      videoSourceType={item.videoSourceType}
+                      posterUrl={item.posterUrl}
+                      youtubeId={item.youtubeId}
+                      title={item.title}
+                      width={item.width || 320}
+                      height={item.height || 190}
+                      isSelected={isSelected}
+                      darkTheme={darkBoard}
+                      onTitleChange={(nextTitle, commit) =>
+                        mutateStickerItem(item, { title: nextTitle }, commit)
+                      }
+                    />
+                  )}
+
                   {item.kind === 'badge' && item.badgeUniverseId && (
                     <PremiumBadge universeId={item.badgeUniverseId} size={renderedSize} />
                   )}
 
                   {item.kind === 'sheet-sticker' && item.sheetStickerId && (
                     <SheetStickerImage stickerId={item.sheetStickerId} size={renderedSize} />
+                  )}
+
+                  {item.kind === 'emotion-sticker' && item.emotionStickerId && (
+                    <EmotionStickerImage
+                      stickerId={item.emotionStickerId}
+                      alt={item.label}
+                      style={{ width: `${renderedSize}px`, height: `${renderedSize}px` }}
+                    />
                   )}
 
                   {item.kind === 'theme-sticker' && item.stickerId && (
@@ -2305,11 +2457,12 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                     </div>
                   )}
 
-                  {/* Writable Polaroid / Note / Ticket Caption Strip (Persisted + Exported in PDF) */}
-                  {(item.caption || (item.writable && !exportingPdf)) && (
+                  {/* Writable Polaroid / Note / Ticket Caption Strip (Persisted + Exported in PNG/PDF) */}
+                  {!isTextBox && !isVideo && (item.caption || (item.writable && !exportingPdf)) && (
                     <button
                       type="button"
                       data-no-drag="true"
+                      data-export-text={item.caption ? 'true' : undefined}
                       data-pdf-hide={item.caption ? undefined : 'true'}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -2317,7 +2470,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                         setEditingCaptionItemId(item.id);
                       }}
                       title="Click to write or edit caption"
-                      className={`mt-1 px-2 py-0.5 rounded-md text-center leading-tight max-w-[190px] break-words transition-opacity ${
+                      className={`mt-1 px-2.5 py-1 rounded-md text-center max-w-[220px] break-words transition-opacity ${
                         item.caption
                           ? 'shadow-sm'
                           : isSelected
@@ -2325,19 +2478,24 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                             : 'opacity-0 group-hover:opacity-90'
                       }`}
                       style={{
-                        fontFamily: getCaptionFontFamily(item.captionFont),
-                        fontSize:
-                          (item.captionFont || 'handwritten') === 'handwritten'
-                            ? `${Math.max(13, Math.round(14 * Math.min(1.4, item.scale)))}px`
-                            : `${Math.max(11, Math.round(11.5 * Math.min(1.4, item.scale)))}px`,
-                        fontWeight: 600,
+                        fontFamily: captionFontMeta.family,
+                        fontSize: `${
+                          item.fontSize ??
+                          ((item.captionFont || 'handwritten') === 'handwritten' ? 15 : 13)
+                        }px`,
+                        fontWeight: captionFontMeta.weight,
+                        lineHeight: 1.4,
+                        paddingBottom: '6px',
+                        overflow: 'visible',
                         color: item.caption
-                          ? item.captionColor || '#1E293B'
+                          ? item.captionColor || '#1A1A1A'
                           : 'rgba(15, 23, 42, 0.72)',
                         backgroundColor:
-                          item.caption && item.captionColor === '#FFFFFF'
-                            ? 'rgba(15, 23, 42, 0.72)'
-                            : 'rgba(255, 255, 255, 0.92)',
+                          item.caption &&
+                          (item.captionColor?.toUpperCase() === '#FFFFFF' ||
+                            item.captionColor?.toUpperCase() === '#F5F0E8')
+                            ? 'rgba(15, 23, 42, 0.86)'
+                            : 'rgba(255, 255, 255, 0.95)',
                         border: item.caption
                           ? '1px solid rgba(15, 23, 42, 0.14)'
                           : '1px dashed rgba(15, 23, 42, 0.35)',
@@ -2803,6 +2961,16 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
           </div>
         </div>
       )}
+
+      {/* Add Video Modal (Upload MP4/WebM/MOV or Paste YouTube / Direct Video Link) */}
+      <AddBoardVideoModal
+        open={videoModalOpen}
+        uid={user?.uid}
+        folder="vision"
+        cardClass={cardClass}
+        onClose={() => setVideoModalOpen(false)}
+        onVideoReady={handleVideoReady}
+      />
     </div>
   );
 };

@@ -1,10 +1,52 @@
 import type { UniverseId } from '../types';
+import { getCustomFocusTrackBlob } from './focusTracksStorage';
 
 export interface SoundscapePreset {
   id: string;
   label: string;
   subtitle: string;
 }
+
+export type DefaultFocusTrackId =
+  | 'lofi-rain-keys'
+  | 'midnight-library'
+  | 'forest-creek-wind'
+  | 'deep-focus-40hz'
+  | 'cafe-warmth-vinyl';
+
+export interface BuiltInFocusTrack {
+  id: DefaultFocusTrackId;
+  label: string;
+  subtitle: string;
+}
+
+export const DEFAULT_FOCUS_TRACKS: BuiltInFocusTrack[] = [
+  {
+    id: 'lofi-rain-keys',
+    label: 'Lo-Fi Rain & Cozy Keys',
+    subtitle: 'Warm soft chords + gentle rain hiss',
+  },
+  {
+    id: 'midnight-library',
+    label: 'Midnight Library Ambience',
+    subtitle: 'Deep brown noise + subtle room warmth',
+  },
+  {
+    id: 'forest-creek-wind',
+    label: 'Forest Creek & Soft Wind',
+    subtitle: 'Gentle pink noise + nature breeze modulation',
+  },
+  {
+    id: 'deep-focus-40hz',
+    label: 'Deep Focus 40Hz Hum',
+    subtitle: 'Subtle soft ambient drone for concentration',
+  },
+  {
+    id: 'cafe-warmth-vinyl',
+    label: 'Cafe Warmth & Soft Vinyl',
+    subtitle: 'Warm low-pass static crackle + mellow tone',
+  },
+];
 
 export const UNIVERSE_SOUNDSCAPES: Record<UniverseId, SoundscapePreset> = {
   'alpine-chalet': {
@@ -137,9 +179,25 @@ export class AmbientSoundscapeEngine {
   private activeNodes: AudioNode[] = [];
   private activeStoppers: Array<() => void> = [];
   private crackleTimer: number | null = null;
+  private chordTimer: number | null = null;
+  private customAudioEl: HTMLAudioElement | null = null;
+  private customObjectUrl: string | null = null;
   private playing = false;
-  private currentUniverse: UniverseId | null = null;
+  private currentSourceKey: string | null = null;
+  private loop = true;
   private volume = getSavedAmbientVolume();
+  private onEndedCallback: (() => void) | null = null;
+
+  setOnEnded(cb: (() => void) | null): void {
+    this.onEndedCallback = cb;
+  }
+
+  setLoop(nextLoop: boolean): void {
+    this.loop = nextLoop;
+    if (this.customAudioEl) {
+      this.customAudioEl.loop = nextLoop;
+    }
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -157,10 +215,35 @@ export class AmbientSoundscapeEngine {
     return this.ctx;
   }
 
+  private stopCustomAudio(): void {
+    if (this.customAudioEl) {
+      try {
+        this.customAudioEl.pause();
+        this.customAudioEl.onended = null;
+        this.customAudioEl.src = '';
+      } catch {
+        // ignore
+      }
+      this.customAudioEl = null;
+    }
+    if (this.customObjectUrl) {
+      try {
+        URL.revokeObjectURL(this.customObjectUrl);
+      } catch {
+        // ignore
+      }
+      this.customObjectUrl = null;
+    }
+  }
+
   private clearActiveGraph(): void {
     if (this.crackleTimer !== null) {
       window.clearInterval(this.crackleTimer);
       this.crackleTimer = null;
+    }
+    if (this.chordTimer !== null) {
+      window.clearInterval(this.chordTimer);
+      this.chordTimer = null;
     }
     for (const stopFn of this.activeStoppers) {
       try {
@@ -180,8 +263,7 @@ export class AmbientSoundscapeEngine {
     this.activeNodes = [];
   }
 
-  private buildSoundscapeGraph(ctx: AudioContext, dest: GainNode, universeId: UniverseId): void {
-    const presetId = UNIVERSE_SOUNDSCAPES[universeId]?.id || 'lofi-rain';
+  private buildPresetGraph(ctx: AudioContext, dest: GainNode, presetId: string): void {
 
     const attachLoopedNoise = (
       kind: 'pink' | 'brown' | 'white',
@@ -379,6 +461,179 @@ export class AmbientSoundscapeEngine {
         break;
       }
 
+      case 'lofi-rain-keys': {
+        // 1. Lo-Fi Rain & Cozy Keys: warm soft electric piano chords + gentle rain hiss
+        attachLoopedNoise('pink', 'lowpass', 720, 0.55, 0.26);
+        attachLoopedNoise('brown', 'lowpass', 210, 0.5, 0.18);
+
+        const keyFilter = ctx.createBiquadFilter();
+        keyFilter.type = 'lowpass';
+        keyFilter.frequency.value = 820;
+        keyFilter.Q.value = 0.8;
+        keyFilter.connect(dest);
+        this.activeNodes.push(keyFilter);
+
+        const chords: number[][] = [
+          [261.63, 329.63, 392.0, 493.88], // Cmaj7
+          [220.0, 261.63, 329.63, 392.0], // Am7
+          [174.61, 220.0, 261.63, 329.63], // Fmaj7
+          [196.0, 246.94, 293.66, 392.0], // G6
+        ];
+        let chordIdx = 0;
+
+        const playChord = () => {
+          if (!this.playing || !this.ctx || this.ctx.state !== 'running') return;
+          const now = this.ctx.currentTime;
+          const notes = chords[chordIdx % chords.length];
+          chordIdx += 1;
+
+          notes.forEach((freq, i) => {
+            const osc = this.ctx!.createOscillator();
+            osc.type = i === 0 ? 'triangle' : 'sine';
+            osc.frequency.setValueAtTime(freq, now);
+
+            const env = this.ctx!.createGain();
+            const peak = i === 0 ? 0.055 : 0.036;
+            const offset = i * 0.05;
+            env.gain.setValueAtTime(0.0001, now + offset);
+            env.gain.linearRampToValueAtTime(peak, now + offset + 0.45);
+            env.gain.exponentialRampToValueAtTime(0.0008, now + offset + 3.6);
+
+            osc.connect(env);
+            env.connect(keyFilter);
+            osc.start(now + offset);
+            osc.stop(now + offset + 3.8);
+          });
+        };
+
+        playChord();
+        this.chordTimer = window.setInterval(playChord, 4200);
+        break;
+      }
+
+      case 'midnight-library': {
+        // 2. Midnight Library Ambience: deep brown noise + subtle room warmth
+        attachLoopedNoise('brown', 'lowpass', 185, 0.65, 0.56);
+        const { filter } = attachLoopedNoise('pink', 'bandpass', 320, 0.9, 0.16);
+        const lfo = ctx.createOscillator();
+        const lfoGain = ctx.createGain();
+        lfo.frequency.value = 0.08;
+        lfoGain.gain.value = 55;
+        lfo.connect(lfoGain);
+        lfoGain.connect(filter.frequency);
+        lfo.start();
+        this.activeNodes.push(lfo, lfoGain);
+        this.activeStoppers.push(() => lfo.stop());
+        break;
+      }
+
+      case 'forest-creek-wind': {
+        // 3. Forest Creek & Soft Wind: gentle pink noise + nature breeze modulation + soft creek shimmer
+        const { filter: windFilter } = attachLoopedNoise('pink', 'bandpass', 480, 1.0, 0.3);
+        const windLfo = ctx.createOscillator();
+        const windLfoGain = ctx.createGain();
+        windLfo.frequency.value = 0.13;
+        windLfoGain.gain.value = 240;
+        windLfo.connect(windLfoGain);
+        windLfoGain.connect(windFilter.frequency);
+        windLfo.start();
+        this.activeNodes.push(windLfo, windLfoGain);
+        this.activeStoppers.push(() => windLfo.stop());
+
+        const { filter: creekFilter } = attachLoopedNoise('white', 'bandpass', 1450, 2.2, 0.085);
+        const creekLfo = ctx.createOscillator();
+        const creekLfoGain = ctx.createGain();
+        creekLfo.frequency.value = 0.37;
+        creekLfoGain.gain.value = 420;
+        creekLfo.connect(creekLfoGain);
+        creekLfoGain.connect(creekFilter.frequency);
+        creekLfo.start();
+        this.activeNodes.push(creekLfo, creekLfoGain);
+        this.activeStoppers.push(() => creekLfo.stop());
+        break;
+      }
+
+      case 'deep-focus-40hz': {
+        // 4. Deep Focus 40Hz Hum: subtle soft ambient drone with gentle 40Hz gamma pulse
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 360;
+        filter.Q.value = 0.8;
+
+        const modGain = ctx.createGain();
+        modGain.gain.value = 0.85;
+
+        const gammaOsc = ctx.createOscillator();
+        gammaOsc.type = 'sine';
+        gammaOsc.frequency.value = 40;
+        const gammaDepth = ctx.createGain();
+        gammaDepth.gain.value = 0.14;
+        gammaOsc.connect(gammaDepth);
+        gammaDepth.connect(modGain.gain);
+        gammaOsc.start();
+
+        filter.connect(modGain);
+        modGain.connect(dest);
+        this.activeNodes.push(filter, modGain, gammaOsc, gammaDepth);
+        this.activeStoppers.push(() => gammaOsc.stop());
+
+        const droneFreqs = [120, 160, 240];
+        droneFreqs.forEach((f, idx) => {
+          const osc = ctx.createOscillator();
+          osc.type = idx === 0 ? 'sine' : 'triangle';
+          osc.frequency.value = f;
+          const g = ctx.createGain();
+          g.gain.value = idx === 0 ? 0.13 : 0.055;
+          osc.connect(g);
+          g.connect(filter);
+          osc.start();
+          this.activeNodes.push(osc, g);
+          this.activeStoppers.push(() => osc.stop());
+        });
+
+        attachLoopedNoise('brown', 'lowpass', 140, 0.6, 0.18);
+        break;
+      }
+
+      case 'cafe-warmth-vinyl': {
+        // 5. Cafe Warmth & Soft Vinyl: warm low-pass static crackle + mellow tone
+        const { filter: cafeFilter } = attachLoopedNoise('pink', 'bandpass', 410, 0.85, 0.28);
+        attachLoopedNoise('brown', 'lowpass', 165, 0.55, 0.22);
+        const lfo = ctx.createOscillator();
+        const lfoGain = ctx.createGain();
+        lfo.frequency.value = 0.12;
+        lfoGain.gain.value = 80;
+        lfo.connect(lfoGain);
+        lfoGain.connect(cafeFilter.frequency);
+        lfo.start();
+        this.activeNodes.push(lfo, lfoGain);
+        this.activeStoppers.push(() => lfo.stop());
+
+        // Soft mellow warm tone underneath
+        const padFilter = ctx.createBiquadFilter();
+        padFilter.type = 'lowpass';
+        padFilter.frequency.value = 420;
+        padFilter.connect(dest);
+        this.activeNodes.push(padFilter);
+
+        [146.83, 220.0, 277.18].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          const g = ctx.createGain();
+          g.gain.value = idx === 0 ? 0.05 : 0.032;
+          osc.connect(g);
+          g.connect(padFilter);
+          osc.start();
+          this.activeNodes.push(osc, g);
+          this.activeStoppers.push(() => osc.stop());
+        });
+
+        // Delicate vinyl crackle pops
+        scheduleImpulses(230, 0.45, 3200, 0.15);
+        break;
+      }
+
       default: {
         // Lo-Fi focus rain / warm white-pink hush
         attachLoopedNoise('pink', 'lowpass', 560, 0.55, 0.3);
@@ -389,6 +644,38 @@ export class AmbientSoundscapeEngine {
   }
 
   async start(universeId: UniverseId, volume = this.volume): Promise<void> {
+    const presetId = UNIVERSE_SOUNDSCAPES[universeId]?.id || 'lofi-rain';
+    await this.startSynthPreset(`theme:${universeId}`, presetId, volume);
+  }
+
+  async startFocusTrack(
+    trackId: string,
+    universeId: UniverseId,
+    volume = this.volume,
+    loop = this.loop
+  ): Promise<boolean> {
+    this.loop = loop;
+    this.volume = Math.max(0, Math.min(1, volume));
+
+    if (trackId === 'theme-auto') {
+      await this.start(universeId, this.volume);
+      return true;
+    }
+
+    if (trackId.startsWith('custom_')) {
+      return await this.startCustomTrack(trackId, this.volume, loop);
+    }
+
+    await this.startSynthPreset(`focus:${trackId}`, trackId, this.volume);
+    return true;
+  }
+
+  private async startSynthPreset(
+    sourceKey: string,
+    presetId: string,
+    volume: number
+  ): Promise<void> {
+    this.stopCustomAudio();
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
@@ -397,15 +684,15 @@ export class AmbientSoundscapeEngine {
       await ctx.resume();
     }
 
-    if (this.playing && this.currentUniverse === universeId) {
+    if (this.playing && this.currentSourceKey === sourceKey) {
       this.setVolume(this.volume);
       return;
     }
 
     this.clearActiveGraph();
-    this.currentUniverse = universeId;
+    this.currentSourceKey = sourceKey;
     this.playing = true;
-    this.buildSoundscapeGraph(ctx, this.masterGain, universeId);
+    this.buildPresetGraph(ctx, this.masterGain, presetId);
 
     const now = ctx.currentTime;
     this.masterGain.gain.cancelScheduledValues(now);
@@ -413,10 +700,72 @@ export class AmbientSoundscapeEngine {
     this.masterGain.gain.linearRampToValueAtTime(this.volume * 0.55, now + 0.35);
   }
 
+  private async startCustomTrack(
+    trackId: string,
+    volume: number,
+    loop: boolean
+  ): Promise<boolean> {
+    this.clearActiveGraph();
+    if (this.ctx && this.masterGain && this.ctx.state === 'running') {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(0, now);
+    }
+
+    this.volume = Math.max(0, Math.min(1, volume));
+    this.loop = loop;
+
+    if (this.customAudioEl && this.currentSourceKey === `custom:${trackId}`) {
+      this.customAudioEl.loop = loop;
+      this.customAudioEl.volume = this.volume;
+      try {
+        await this.customAudioEl.play();
+        this.playing = true;
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    this.stopCustomAudio();
+    const blob = await getCustomFocusTrackBlob(trackId);
+    if (!blob) {
+      this.playing = false;
+      return false;
+    }
+
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.loop = loop;
+    audio.volume = this.volume;
+    audio.onended = () => {
+      if (!this.loop) {
+        this.playing = false;
+        this.onEndedCallback?.();
+      }
+    };
+
+    this.customObjectUrl = url;
+    this.customAudioEl = audio;
+    this.currentSourceKey = `custom:${trackId}`;
+
+    try {
+      await audio.play();
+      this.playing = true;
+      return true;
+    } catch {
+      this.playing = false;
+      return false;
+    }
+  }
+
   setVolume(volume: number): void {
     this.volume = Math.max(0, Math.min(1, volume));
     saveAmbientVolume(this.volume);
-    if (!this.ctx || !this.masterGain || !this.playing) return;
+    if (this.customAudioEl) {
+      this.customAudioEl.volume = this.volume;
+    }
+    if (!this.ctx || !this.masterGain || !this.playing || this.customAudioEl) return;
     const now = this.ctx.currentTime;
     this.masterGain.gain.cancelScheduledValues(now);
     this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
@@ -425,6 +774,13 @@ export class AmbientSoundscapeEngine {
 
   stop(): void {
     this.playing = false;
+    if (this.customAudioEl) {
+      try {
+        this.customAudioEl.pause();
+      } catch {
+        // ignore
+      }
+    }
     if (this.ctx && this.masterGain && this.ctx.state === 'running') {
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
@@ -442,6 +798,7 @@ export class AmbientSoundscapeEngine {
 
   dispose(): void {
     this.playing = false;
+    this.stopCustomAudio();
     this.clearActiveGraph();
     if (this.ctx && this.ctx.state !== 'closed') {
       void this.ctx.close().catch(() => {});
@@ -450,3 +807,4 @@ export class AmbientSoundscapeEngine {
     this.masterGain = null;
   }
 }
+

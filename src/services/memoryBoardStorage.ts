@@ -2,18 +2,23 @@ import { collection, deleteDoc, doc, getDocs, setDoc } from 'firebase/firestore'
 import { db } from './firebase';
 import type { UniverseId } from '../types';
 import type { CustomStickerAsset, DieCutShape, StickerCutoutMode } from './visionBoardStorage';
+import type { BoardFontStyle } from '../components/BoardFormatToolbar';
+import type { BoardVideoSourceType } from './boardMediaService';
 
 export type MemoryBoardPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly';
 
 export type MemoryElementType =
   | 'sheet-sticker'
+  | 'emotion-sticker'
   | 'vision-sheet-sticker'
   | 'classic-theme-sticker'
   | 'enamel-badge'
   | 'emoji-sticker'
   | 'custom-sticker'
   | 'sticky-note'
-  | 'ticket-stamp';
+  | 'ticket-stamp'
+  | 'text-box'
+  | 'video';
 
 export type StickyNoteColor = 'butter' | 'blush' | 'sage' | 'sky';
 
@@ -25,6 +30,9 @@ export interface MemoryCardLayout {
   scale: number;
   zIndex: number;
   displayAs?: 'polaroid' | 'sticky-note';
+  textColor?: string;
+  fontSize?: number;
+  fontFamily?: BoardFontStyle;
 }
 
 export interface MemoryBoardElement {
@@ -35,6 +43,8 @@ export interface MemoryBoardElement {
   rotation: number;
   scale: number;
   zIndex: number;
+  width?: number;
+  height?: number;
   // sheet-sticker (Memory sticker sheets) & vision-sheet-sticker (Illustrated die-cut sheets)
   stickerId?: string;
   universeId?: UniverseId;
@@ -48,15 +58,24 @@ export interface MemoryBoardElement {
   // emoji-sticker
   emoji?: string;
   withBacking?: boolean;
-  // custom-sticker
+  // custom-sticker & video
   src?: string;
   customStickerId?: string;
-  // sticky-note & ticket-stamp
+  // video metadata
+  videoSourceType?: BoardVideoSourceType;
+  posterUrl?: string;
+  youtubeId?: string;
+  // sticky-note, ticket-stamp & free text-box
   title?: string;
   text?: string;
   dateKey?: string;
   noteColor?: StickyNoteColor;
   stampCode?: string;
+  // Rich text formatting (persisted in Firestore)
+  color?: string;
+  fontSize?: number;
+  fontFamily?: BoardFontStyle;
+  bgColor?: string;
 }
 
 export interface MemoryBoardState {
@@ -123,6 +142,11 @@ export function saveMemoryCustomStickersLocal(uid: string, list: CustomStickerAs
   }
 }
 
+function parseFontStyle(val: unknown): BoardFontStyle | undefined {
+  if (val === 'handwritten' || val === 'sans' || val === 'bold') return val;
+  return undefined;
+}
+
 /**
  * Hydrate board elements & memory card placements from Firestore
  * `users/{uid}/memories/{boardId}/elements`. Falls back gracefully to local cache.
@@ -154,16 +178,22 @@ export async function fetchMemoryBoardFromFirestore(
             data.displayAs === 'polaroid' || data.displayAs === 'sticky-note'
               ? data.displayAs
               : undefined,
+          textColor: typeof data.textColor === 'string' ? data.textColor : undefined,
+          fontSize: typeof data.fontSize === 'number' ? data.fontSize : undefined,
+          fontFamily: parseFontStyle(data.fontFamily),
         };
       } else if (
         data.type === 'sheet-sticker' ||
+        data.type === 'emotion-sticker' ||
         data.type === 'vision-sheet-sticker' ||
         data.type === 'classic-theme-sticker' ||
         data.type === 'enamel-badge' ||
         data.type === 'emoji-sticker' ||
         data.type === 'custom-sticker' ||
         data.type === 'sticky-note' ||
-        data.type === 'ticket-stamp'
+        data.type === 'ticket-stamp' ||
+        data.type === 'text-box' ||
+        data.type === 'video'
       ) {
         elements.push({
           id: docSnap.id,
@@ -173,6 +203,8 @@ export async function fetchMemoryBoardFromFirestore(
           rotation: Number(data.rotation) || 0,
           scale: Number(data.scale) || 1,
           zIndex: Number(data.zIndex) || 20,
+          width: typeof data.width === 'number' ? data.width : undefined,
+          height: typeof data.height === 'number' ? data.height : undefined,
           stickerId: typeof data.stickerId === 'string' ? data.stickerId : undefined,
           universeId: data.universeId as UniverseId | undefined,
           label: typeof data.label === 'string' ? data.label : undefined,
@@ -186,6 +218,14 @@ export async function fetchMemoryBoardFromFirestore(
           src: typeof data.src === 'string' ? data.src : undefined,
           customStickerId:
             typeof data.customStickerId === 'string' ? data.customStickerId : undefined,
+          videoSourceType:
+            data.videoSourceType === 'upload' ||
+            data.videoSourceType === 'direct' ||
+            data.videoSourceType === 'youtube'
+              ? data.videoSourceType
+              : undefined,
+          posterUrl: typeof data.posterUrl === 'string' ? data.posterUrl : undefined,
+          youtubeId: typeof data.youtubeId === 'string' ? data.youtubeId : undefined,
           title: typeof data.title === 'string' ? data.title : undefined,
           text: typeof data.text === 'string' ? data.text : undefined,
           dateKey: typeof data.dateKey === 'string' ? data.dateKey : undefined,
@@ -197,6 +237,10 @@ export async function fetchMemoryBoardFromFirestore(
               ? data.noteColor
               : undefined,
           stampCode: typeof data.stampCode === 'string' ? data.stampCode : undefined,
+          color: typeof data.color === 'string' ? data.color : undefined,
+          fontSize: typeof data.fontSize === 'number' ? data.fontSize : undefined,
+          fontFamily: parseFontStyle(data.fontFamily),
+          bgColor: typeof data.bgColor === 'string' ? data.bgColor : undefined,
         });
       }
     });
@@ -224,6 +268,9 @@ export async function saveMemoryCardLayoutToFirestore(
       updatedAt: Date.now(),
     };
     if (layout.displayAs) payload.displayAs = layout.displayAs;
+    if (layout.textColor) payload.textColor = layout.textColor;
+    if (typeof layout.fontSize === 'number') payload.fontSize = Math.round(layout.fontSize);
+    if (layout.fontFamily) payload.fontFamily = layout.fontFamily;
     await setDoc(
       doc(db, 'users', uid, 'memories', boardId, 'elements', `card_${layout.memoryId}`),
       payload,
@@ -250,6 +297,8 @@ export async function saveMemoryElementToFirestore(
       zIndex: Math.round(element.zIndex),
       updatedAt: Date.now(),
     };
+    if (typeof element.width === 'number') payload.width = Math.round(element.width);
+    if (typeof element.height === 'number') payload.height = Math.round(element.height);
     if (element.stickerId) payload.stickerId = element.stickerId;
     if (element.universeId) payload.universeId = element.universeId;
     if (element.label) payload.label = element.label;
@@ -261,11 +310,18 @@ export async function saveMemoryElementToFirestore(
     if (typeof element.withBacking === 'boolean') payload.withBacking = element.withBacking;
     if (element.src) payload.src = element.src;
     if (element.customStickerId) payload.customStickerId = element.customStickerId;
+    if (element.videoSourceType) payload.videoSourceType = element.videoSourceType;
+    if (element.posterUrl) payload.posterUrl = element.posterUrl;
+    if (element.youtubeId) payload.youtubeId = element.youtubeId;
     if (typeof element.title === 'string') payload.title = element.title;
     if (typeof element.text === 'string') payload.text = element.text;
     if (element.dateKey) payload.dateKey = element.dateKey;
     if (element.noteColor) payload.noteColor = element.noteColor;
     if (element.stampCode) payload.stampCode = element.stampCode;
+    if (element.color) payload.color = element.color;
+    if (typeof element.fontSize === 'number') payload.fontSize = Math.round(element.fontSize);
+    if (element.fontFamily) payload.fontFamily = element.fontFamily;
+    if (element.bgColor) payload.bgColor = element.bgColor;
 
     await setDoc(
       doc(db, 'users', uid, 'memories', boardId, 'elements', element.id),
@@ -355,13 +411,15 @@ export async function deleteMemoryCustomStickerFromFirestore(
   }
 }
 
+/**
+ * Newly added Polaroids / memory cards start strictly straight at rotation: 0 (no automatic tilt).
+ */
 export function computeDefaultMemoryCardLayout(
   memoryId: string,
   idx: number,
   canvasWidth: number,
   hasPhoto: boolean
 ): MemoryCardLayout {
-  const tilts = [-2.6, 2.1, -1.5, 2.5, -1.9, 1.4];
   const cols = canvasWidth >= 980 ? 3 : canvasWidth >= 620 ? 2 : 1;
   const cardWidth = cols === 1 ? Math.min(300, Math.max(240, canvasWidth - 44)) : 276;
   const gapX =
@@ -370,14 +428,12 @@ export function computeDefaultMemoryCardLayout(
       : Math.max(28, Math.floor((canvasWidth - cols * cardWidth - 64) / (cols - 1)));
   const col = idx % cols;
   const row = Math.floor(idx / cols);
-  const jitterX = cols === 1 ? 0 : idx % 2 === 0 ? -6 : 8;
-  const jitterY = col === 1 ? 22 : col === 2 ? 10 : 0;
 
   return {
     memoryId,
-    x: Math.max(22, 32 + col * (cardWidth + Math.min(gapX, 58)) + jitterX),
-    y: 34 + row * 365 + jitterY,
-    rotation: tilts[idx % tilts.length],
+    x: Math.max(22, 32 + col * (cardWidth + Math.min(gapX, 58))),
+    y: 44 + row * 375,
+    rotation: 0,
     scale: 1,
     zIndex: 10 + idx,
     displayAs: hasPhoto ? 'polaroid' : 'sticky-note',
