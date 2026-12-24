@@ -7,6 +7,9 @@ export type MemoryBoardPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly';
 
 export type MemoryElementType =
   | 'sheet-sticker'
+  | 'vision-sheet-sticker'
+  | 'classic-theme-sticker'
+  | 'enamel-badge'
   | 'emoji-sticker'
   | 'custom-sticker'
   | 'sticky-note'
@@ -32,10 +35,16 @@ export interface MemoryBoardElement {
   rotation: number;
   scale: number;
   zIndex: number;
-  // sheet-sticker
+  // sheet-sticker (Memory sticker sheets) & vision-sheet-sticker (Illustrated die-cut sheets)
   stickerId?: string;
   universeId?: UniverseId;
   label?: string;
+  writable?: boolean;
+  caption?: string;
+  // classic-theme-sticker
+  classicStickerId?: string;
+  // enamel-badge
+  badgeUniverseId?: UniverseId;
   // emoji-sticker
   emoji?: string;
   withBacking?: boolean;
@@ -148,6 +157,9 @@ export async function fetchMemoryBoardFromFirestore(
         };
       } else if (
         data.type === 'sheet-sticker' ||
+        data.type === 'vision-sheet-sticker' ||
+        data.type === 'classic-theme-sticker' ||
+        data.type === 'enamel-badge' ||
         data.type === 'emoji-sticker' ||
         data.type === 'custom-sticker' ||
         data.type === 'sticky-note' ||
@@ -164,6 +176,11 @@ export async function fetchMemoryBoardFromFirestore(
           stickerId: typeof data.stickerId === 'string' ? data.stickerId : undefined,
           universeId: data.universeId as UniverseId | undefined,
           label: typeof data.label === 'string' ? data.label : undefined,
+          writable: typeof data.writable === 'boolean' ? data.writable : undefined,
+          caption: typeof data.caption === 'string' ? data.caption : undefined,
+          classicStickerId:
+            typeof data.classicStickerId === 'string' ? data.classicStickerId : undefined,
+          badgeUniverseId: data.badgeUniverseId as UniverseId | undefined,
           emoji: typeof data.emoji === 'string' ? data.emoji : undefined,
           withBacking: typeof data.withBacking === 'boolean' ? data.withBacking : undefined,
           src: typeof data.src === 'string' ? data.src : undefined,
@@ -236,6 +253,10 @@ export async function saveMemoryElementToFirestore(
     if (element.stickerId) payload.stickerId = element.stickerId;
     if (element.universeId) payload.universeId = element.universeId;
     if (element.label) payload.label = element.label;
+    if (typeof element.writable === 'boolean') payload.writable = element.writable;
+    if (typeof element.caption === 'string') payload.caption = element.caption;
+    if (element.classicStickerId) payload.classicStickerId = element.classicStickerId;
+    if (element.badgeUniverseId) payload.badgeUniverseId = element.badgeUniverseId;
     if (element.emoji) payload.emoji = element.emoji;
     if (typeof element.withBacking === 'boolean') payload.withBacking = element.withBacking;
     if (element.src) payload.src = element.src;

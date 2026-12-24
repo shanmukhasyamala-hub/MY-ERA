@@ -71,152 +71,163 @@ export const CompanionBadge: React.FC<CompanionBadgeProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Unified Fixed Sliding Right-Hand Sidebar (even before sign-in on Universe Select / Onboarding) */}
+      {/* Unified Fixed Floating Right-Side Panel (even before sign-in on Universe Select / Onboarding) */}
       <AnimatePresence>
         {expanded && !isWorkspaceAuthenticated && (
-          <div className="fixed inset-0 z-50 pointer-events-none">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              onClick={() => setExpanded(false)}
-              aria-hidden="true"
-              className="fixed inset-0 bg-black/35 backdrop-blur-[2px] pointer-events-auto"
-            />
-            <motion.aside
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              aria-label={`${companion.name} Companion Sidebar`}
-              className="fixed right-0 top-0 bottom-0 z-50 w-[400px] max-w-[90vw] p-5 flex flex-col justify-between overflow-y-auto pointer-events-auto"
-              style={{
-                backgroundColor: 'var(--era-surface)',
-                color: 'var(--era-text-primary)',
-                borderLeft: '2px solid var(--era-border-strong)',
-                boxShadow: '-12px 0 36px rgba(0, 0, 0, 0.28)',
-              }}
-            >
-              <div>
-                <div className="flex items-start justify-between gap-3 pb-4 border-b" style={{ borderColor: 'var(--era-border)' }}>
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <CompanionAvatar companionId={companion.id} size={42} />
-                    <div className="min-w-0">
+          <motion.aside
+            initial={{ opacity: 0, x: 24, scale: 0.98 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: 24, scale: 0.98 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            aria-label={`${companion.name} Companion Panel`}
+            className="p-5 flex flex-col justify-between overflow-y-auto"
+            style={{
+              position: 'fixed',
+              right: '24px',
+              top: '88px',
+              bottom: '96px',
+              width: '380px',
+              maxWidth: 'calc(100vw - 32px)',
+              zIndex: 60,
+              backgroundColor: 'var(--era-surface)',
+              color: 'var(--era-text-primary)',
+              border:
+                theme.id === 'comic-heroes'
+                  ? '2.5px solid #0f172a'
+                  : '1.5px solid var(--era-border-strong)',
+              borderRadius: 'var(--era-radius-card)',
+              boxShadow: 'var(--era-card-shadow)',
+            }}
+          >
+            <div>
+              <div className="flex items-start justify-between gap-3 pb-4 border-b" style={{ borderColor: 'var(--era-border)' }}>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CompanionAvatar companionId={companion.id} size={42} />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
                       <p className="text-sm font-bold truncate">{companion.name}</p>
-                      <p className="text-xs truncate" style={{ color: 'var(--era-text-muted)' }}>
-                        {companion.role} · {theme.name}
-                      </p>
+                      <span
+                        className="text-[10px] font-semibold px-1.5 py-0.5 rounded"
+                        style={{
+                          backgroundColor: 'var(--era-accent)',
+                          color: 'var(--era-accent-text)',
+                        }}
+                      >
+                        AI
+                      </span>
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setExpanded(false)}
-                    aria-label="Close companion sidebar"
-                    className="p-1.5 rounded-md hover:opacity-80 transition-opacity"
-                    style={{ color: 'var(--era-text-muted)' }}
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div
-                  className="mt-4 p-4"
-                  style={{
-                    backgroundColor: 'var(--era-surface-alt)',
-                    border: '1px solid var(--era-border)',
-                    borderRadius: 'var(--era-radius-card)',
-                  }}
-                >
-                  <p
-                    className="text-sm leading-relaxed"
-                    style={{ color: 'var(--era-text-secondary)' }}
-                  >
-                    {activeTip}
-                  </p>
-                </div>
-
-                {/* Selectable archetypes for Comic Heroes & Cat & Mouse Chase */}
-                {theme.companions.length > 1 && (
-                  <div className="mt-4 pt-4 border-t" style={{ borderColor: 'var(--era-border)' }}>
-                    <p className="text-xs font-medium mb-2" style={{ color: 'var(--era-text-muted)' }}>
-                      Switch companion voice
+                    <p className="text-xs truncate" style={{ color: 'var(--era-text-muted)' }}>
+                      {companion.role} · {theme.name}
                     </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {theme.companions.map((arch) => {
-                        const isSelected = arch.id === companion.id;
-                        return (
-                          <button
-                            key={arch.id}
-                            type="button"
-                            onClick={() => handleArchetypeSwitch(arch.id)}
-                            className="px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap"
-                            style={{
-                              backgroundColor: isSelected
-                                ? 'var(--era-accent)'
-                                : 'var(--era-surface-alt)',
-                              color: isSelected
-                                ? 'var(--era-accent-text)'
-                                : 'var(--era-text-primary)',
-                              borderRadius: 'var(--era-radius-button)',
-                            }}
-                          >
-                            {arch.name}
-                          </button>
-                        );
-                      })}
-                    </div>
                   </div>
-                )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExpanded(false)}
+                  aria-label="Close companion panel"
+                  className="p-1.5 rounded-md hover:opacity-80 transition-opacity"
+                  style={{ color: 'var(--era-text-muted)' }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <div className="pt-4 border-t flex items-center gap-2" style={{ borderColor: 'var(--era-border)' }}>
-                <button
-                  type="button"
-                  onClick={handleNextTip}
-                  className="flex-1 px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-90 whitespace-nowrap"
-                  style={{
-                    backgroundColor: 'var(--era-surface-alt)',
-                    color: 'var(--era-text-primary)',
-                    borderRadius: 'var(--era-radius-button)',
-                    border: '1px solid var(--era-border)',
-                  }}
+              <div
+                className="mt-4 p-4"
+                style={{
+                  backgroundColor: 'var(--era-surface-alt)',
+                  border: '1px solid var(--era-border)',
+                  borderRadius: 'var(--era-radius-card)',
+                }}
+              >
+                <p
+                  className="text-sm leading-relaxed"
+                  style={{ color: 'var(--era-text-secondary)' }}
                 >
-                  Next Tip
-                </button>
-                <button
-                  type="button"
-                  onClick={() => triggerWow()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-90 whitespace-nowrap"
-                  style={{
-                    backgroundColor: 'var(--era-accent)',
-                    color: 'var(--era-accent-text)',
-                    borderRadius: 'var(--era-radius-button)',
-                  }}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Celebrate
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExpanded(false);
-                    onOpenThemeSwitcher();
-                  }}
-                  aria-label="Open universe switcher"
-                  className="p-2 transition-opacity hover:opacity-90"
-                  style={{
-                    backgroundColor: 'var(--era-surface-alt)',
-                    color: 'var(--era-text-primary)',
-                    borderRadius: 'var(--era-radius-button)',
-                    border: '1px solid var(--era-border)',
-                  }}
-                >
-                  <Palette className="w-4 h-4" />
-                </button>
+                  {activeTip}
+                </p>
               </div>
-            </motion.aside>
-          </div>
+
+              {/* Selectable archetypes for Comic Heroes & Cat & Mouse Chase */}
+              {theme.companions.length > 1 && (
+                <div className="mt-4 pt-4 border-t" style={{ borderColor: 'var(--era-border)' }}>
+                  <p className="text-xs font-medium mb-2" style={{ color: 'var(--era-text-muted)' }}>
+                    Switch companion voice
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {theme.companions.map((arch) => {
+                      const isSelected = arch.id === companion.id;
+                      return (
+                        <button
+                          key={arch.id}
+                          type="button"
+                          onClick={() => handleArchetypeSwitch(arch.id)}
+                          className="px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap"
+                          style={{
+                            backgroundColor: isSelected
+                              ? 'var(--era-accent)'
+                              : 'var(--era-surface-alt)',
+                            color: isSelected
+                              ? 'var(--era-accent-text)'
+                              : 'var(--era-text-primary)',
+                            borderRadius: 'var(--era-radius-button)',
+                          }}
+                        >
+                          {arch.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="pt-4 border-t flex items-center gap-2" style={{ borderColor: 'var(--era-border)' }}>
+              <button
+                type="button"
+                onClick={handleNextTip}
+                className="flex-1 px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-90 whitespace-nowrap"
+                style={{
+                  backgroundColor: 'var(--era-surface-alt)',
+                  color: 'var(--era-text-primary)',
+                  borderRadius: 'var(--era-radius-button)',
+                  border: '1px solid var(--era-border)',
+                }}
+              >
+                Next Tip
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerWow()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-90 whitespace-nowrap"
+                style={{
+                  backgroundColor: 'var(--era-accent)',
+                  color: 'var(--era-accent-text)',
+                  borderRadius: 'var(--era-radius-button)',
+                }}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Celebrate
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExpanded(false);
+                  onOpenThemeSwitcher();
+                }}
+                aria-label="Open universe switcher"
+                className="p-2 transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--era-surface-alt)',
+                  color: 'var(--era-text-primary)',
+                  borderRadius: 'var(--era-radius-button)',
+                  border: '1px solid var(--era-border)',
+                }}
+              >
+                <Palette className="w-4 h-4" />
+              </button>
+            </div>
+          </motion.aside>
         )}
       </AnimatePresence>
 

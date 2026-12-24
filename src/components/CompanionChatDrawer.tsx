@@ -605,37 +605,31 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
                   : '';
 
   return (
-    <div className="fixed inset-0 z-50 pointer-events-none">
-      {/* Dismissible Backdrop Blur Overlay */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.2 }}
-        onClick={onClose}
-        aria-hidden="true"
-        className="fixed inset-0 bg-black/35 backdrop-blur-[2px] pointer-events-auto"
-      />
-
-      {/* Unified Fixed Sliding Right-Hand AI Companion Sidebar */}
-      <motion.aside
-        initial={{ x: '100%' }}
-        animate={{ x: 0 }}
-        exit={{ x: '100%' }}
-        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-        aria-label={`${companion.name} AI Companion Sidebar`}
-        className={`fixed right-0 top-0 bottom-0 z-50 w-[400px] max-w-[90vw] flex flex-col overflow-hidden pointer-events-auto ${drawerThemeClass}`}
-        style={{
-          backgroundColor: 'var(--era-surface)',
-          color: 'var(--era-text-primary)',
-          borderLeft: '2px solid var(--era-border-strong)',
-          borderTop: 'none',
-          borderRight: 'none',
-          borderBottom: 'none',
-          borderRadius: 0,
-          boxShadow: '-12px 0 36px rgba(0, 0, 0, 0.28)',
-        }}
-      >
+    <motion.aside
+      initial={{ opacity: 0, x: 24, scale: 0.98 }}
+      animate={{ opacity: 1, x: 0, scale: 1 }}
+      exit={{ opacity: 0, x: 24, scale: 0.98 }}
+      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+      aria-label={`${companion.name} AI Companion Panel`}
+      className={`flex flex-col overflow-hidden ${drawerThemeClass}`}
+      style={{
+        position: 'fixed',
+        right: '24px',
+        top: '88px',
+        bottom: '96px',
+        width: '380px',
+        maxWidth: 'calc(100vw - 32px)',
+        zIndex: 60,
+        backgroundColor: 'var(--era-surface)',
+        color: 'var(--era-text-primary)',
+        border:
+          theme.id === 'comic-heroes'
+            ? '2.5px solid #0f172a'
+            : '1.5px solid var(--era-border-strong)',
+        borderRadius: 'var(--era-radius-card)',
+        boxShadow: 'var(--era-card-shadow)',
+      }}
+    >
       {/* Top Companion Header */}
       <div
         className="px-4 py-3 border-b shrink-0"
@@ -1297,7 +1291,6 @@ export const CompanionChatDrawer: React.FC<CompanionChatDrawerProps> = ({
           </button>
         </div>
       </form>
-      </motion.aside>
-    </div>
+    </motion.aside>
   );
 };

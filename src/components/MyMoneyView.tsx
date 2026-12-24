@@ -54,6 +54,7 @@ import {
   useFinanceData,
 } from '../hooks/useFinanceData';
 import { BankConnectionsPanel } from './BankConnectionsPanel';
+import { BankStatementReviewCard } from './BankStatementReviewCard';
 import { getDateKeyInTimezone, getTimeKeyInTimezone } from '../utils/lifeMath';
 import type {
   FinancialTransaction,
@@ -1403,6 +1404,15 @@ export const MyMoneyView: React.FC<MyMoneyViewProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Bank Statement Upload & Monthly Savings Review Card */}
+          <BankStatementReviewCard
+            selectedMonth={selectedMonth}
+            currency={currency}
+            existingTransactions={manualTransactions}
+            cardClass={cardClass}
+            buttonClass={buttonClass}
+          />
         </div>
       )}
 
@@ -2321,6 +2331,17 @@ export const MyMoneyView: React.FC<MyMoneyViewProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* Bank Statement Review also accessible inside Monthly Report tab */}
+      {activeTab === 'reports' && (
+        <BankStatementReviewCard
+          selectedMonth={selectedMonth}
+          currency={currency}
+          existingTransactions={manualTransactions}
+          cardClass={cardClass}
+          buttonClass={buttonClass}
+        />
       )}
 
       {/* ================= TAB 6: AUTO-SYNC (COMING SOON) ================= */}

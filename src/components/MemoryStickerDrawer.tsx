@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   Check,
   ImagePlus,
   Loader2,
+  Pencil,
   Scissors,
+  Search,
   Smile,
   Sparkles,
   Sticker,
@@ -17,27 +20,38 @@ import type {
   DieCutShape,
   StickerCutoutMode,
 } from '../services/visionBoardStorage';
+import { OFFICIAL_ENAMEL_BADGES, PremiumBadge } from './PremiumBadge';
 import {
+  ALL_THEME_STICKERS,
+  DieCutSticker,
+  THEME_STICKERS_BY_UNIVERSE,
+  UNIVERSE_DISPLAY_ORDER,
+} from './visionBoardStickers';
+import {
+  ALL_SHEET_STICKERS,
   MEMORY_STICKERS_BY_UNIVERSE,
-  MEMORY_STICKER_SHEETS,
+  SHEET_STICKERS_BY_UNIVERSE,
   prewarmMemoryStickers,
+  prewarmSheetStickers,
   type MemorySheetStickerDef,
   type MemoryStickerCategory,
+  type SheetStickerDef,
 } from '../utils/stickerSheetSlicer';
+import { SheetStickerImage } from './SheetStickerImage';
 import { MemoryStickerImage } from './MemoryStickerImage';
 import {
   renderPhotoToDieCutDataUrl,
   renderSubjectCutoutSticker,
 } from '../utils/customStickerCutout';
 
-type DrawerTab = 'theme' | 'emoji' | 'photo';
+type DrawerTab = 'stickers' | 'badges' | 'emoji' | 'custom';
 
-const CATEGORY_TABS: Array<{ id: MemoryStickerCategory | 'all'; label: string }> = [
+const MEMORY_CATEGORY_TABS: Array<{ id: MemoryStickerCategory | 'all'; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'moods', label: 'Moods' },
   { id: 'milestones', label: 'Milestones' },
   { id: 'everyday', label: 'Everyday' },
-  { id: 'banners', label: 'Banners & Labels' },
+  { id: 'banners', label: 'Banners' },
 ];
 
 const DIE_CUT_SHAPES: Array<{ id: DieCutShape; label: string }> = [
@@ -49,31 +63,25 @@ const DIE_CUT_SHAPES: Array<{ id: DieCutShape; label: string }> = [
 ];
 
 const QUICK_EMOJIS = [
-  '✨', '💖', '🌸', '☀️', '🌙', '⭐', '🦋', '🍀', '📸', '🎞️',
-  '☕', '🥐', '🍰', '🍓', '🍕', '🎵', '🎧', '🎨', '📚', '✈️',
-  '🏔️', '🌊', '🌻', '🎀', '💌', '🏆', '🎉', '🔥', '🐾', '🌈',
-  '💫', '🧸', '🕯️', '🚲', '🧃', '💌',
+  '✨', '🌟', '💖', '🔥', '🎯', '🚀', '🌸', '🦋', '☕', '🥐',
+  '🎸', '🎧', '🏔️', '🧭', '📚', '🎓', '✈️', '🏝️', '🏆', '👑',
+  '💪', '🧘', '🎨', '📸', '🌙', '🌈', '🍀', '🎀', '🧀', '🐾',
 ];
 
-const UNIVERSE_ORDER: UniverseId[] = [
-  'pastel-scrapbook',
-  'retro-arcade',
-  'space-odyssey',
-  'enchanted-studio',
-  'comic-heroes',
-  'storybook-treehouse',
-  'vinyl-shop',
-  'parisian-bakery',
-  'alpine-chalet',
-  'cat-mouse-chase',
-];
+const ALL_MEMORY_STICKERS: MemorySheetStickerDef[] = Object.values(
+  MEMORY_STICKERS_BY_UNIVERSE
+).flat();
 
 export interface MemoryStickerDrawerProps {
   open: boolean;
   activeUniverseId: UniverseId;
   customStickers: CustomStickerAsset[];
+  cardClass?: string;
   onClose: () => void;
   onAddMemorySticker: (def: MemorySheetStickerDef) => void;
+  onAddVisionSheetSticker: (def: SheetStickerDef) => void;
+  onAddClassicThemeSticker: (stickerId: string, themeId: UniverseId) => void;
+  onAddBadge: (badgeUniverseId: UniverseId) => void;
   onAddEmojiSticker: (emoji: string, withBacking: boolean) => void;
   onCreateCustomSticker: (asset: CustomStickerAsset) => void;
   onReuseCustomSticker: (asset: CustomStickerAsset) => void;
@@ -84,32 +92,37 @@ export const MemoryStickerDrawer: React.FC<MemoryStickerDrawerProps> = ({
   open,
   activeUniverseId,
   customStickers,
+  cardClass = '',
   onClose,
   onAddMemorySticker,
+  onAddVisionSheetSticker,
+  onAddClassicThemeSticker,
+  onAddBadge,
   onAddEmojiSticker,
   onCreateCustomSticker,
   onReuseCustomSticker,
   onDeleteCustomSticker,
 }) => {
-  const [tab, setTab] = useState<DrawerTab>('theme');
-  const [browseUniverse, setBrowseUniverse] = useState<UniverseId>(activeUniverseId);
-  const [category, setCategory] = useState<MemoryStickerCategory | 'all'>('all');
+  const [tab, setTab] = useState<DrawerTab>('stickers');
+  const [browseUniverse, setBrowseUniverse] = useState<UniverseId | 'all'>(activeUniverseId);
+  const [memoryCategory, setMemoryCategory] = useState<MemoryStickerCategory | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
   // Emoji creator state
   const [emojiInput, setEmojiInput] = useState('');
   const [emojiBacking, setEmojiBacking] = useState(true);
 
-  // Photo -> Die-Cut Sticker creator state
+  // Photo -> Custom Sticker Studio state
   const [sourceImg, setSourceImg] = useState<HTMLImageElement | null>(null);
   const [cutoutMode, setCutoutMode] = useState<StickerCutoutMode>('keep-bg');
-  const [customShape, setCustomShape] = useState<DieCutShape>('rounded');
+  const [customShape, setCustomShape] = useState<DieCutShape>('circle');
   const [customLabel, setCustomLabel] = useState('');
   const [previewDataUrl, setPreviewDataUrl] = useState('');
   const [processingCutout, setProcessingCutout] = useState(false);
   const [cutoutStatus, setCutoutStatus] = useState('');
   const [cutoutNote, setCutoutNote] = useState('');
-  const [customError, setCustomError] = useState('');
   const [creatingCustom, setCreatingCustom] = useState(false);
+  const [customError, setCustomError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const subjectCacheRef = useRef<{
@@ -122,22 +135,16 @@ export const MemoryStickerDrawer: React.FC<MemoryStickerDrawerProps> = ({
     setBrowseUniverse(activeUniverseId);
   }, [activeUniverseId]);
 
+  // Prewarm visible exact illustrated + memory sheet stickers whenever panel opens or universe changes
   useEffect(() => {
-    if (!open || tab !== 'theme') return;
-    prewarmMemoryStickers(browseUniverse, 80);
-  }, [open, tab, browseUniverse]);
+    if (!open || tab !== 'stickers') return;
+    const targetUniverse = browseUniverse === 'all' ? activeUniverseId : browseUniverse;
+    const visionIds = (SHEET_STICKERS_BY_UNIVERSE[targetUniverse] || []).map((s) => s.id);
+    prewarmSheetStickers(visionIds);
+    prewarmMemoryStickers(targetUniverse, 80);
+  }, [open, tab, browseUniverse, activeUniverseId]);
 
-  // Escape key closes drawer
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
-
-  // Generate Photo -> Sticker preview live
+  // Generate Photo -> Sticker live preview
   useEffect(() => {
     let cancelled = false;
     if (!sourceImg) {
@@ -159,7 +166,7 @@ export const MemoryStickerDrawer: React.FC<MemoryStickerDrawerProps> = ({
           if (!cancelled) setPreviewDataUrl(url);
         })
         .catch(() => {
-          if (!cancelled) setCustomError('Could not process that photo. Try another image.');
+          if (!cancelled) setCustomError('Could not process that image. Please try another photo.');
         });
       return () => {
         cancelled = true;
@@ -171,13 +178,13 @@ export const MemoryStickerDrawer: React.FC<MemoryStickerDrawerProps> = ({
       setProcessingCutout(false);
       setCutoutStatus('');
       if (subjectCacheRef.current.usedFallback) {
-        setCutoutNote('Subject cutout fell back to clean shaped die-cut for this photo.');
+        setCutoutNote('Background removal unavailable offline — using clean shaped die-cut instead.');
       }
       return;
     }
 
     setProcessingCutout(true);
-    setCutoutStatus('Cutting out subject...');
+    setCutoutStatus('Preparing subject cutout...');
     void renderSubjectCutoutSticker(sourceImg, customShape, (msg) => {
       if (!cancelled) setCutoutStatus(msg);
     })
@@ -199,7 +206,7 @@ export const MemoryStickerDrawer: React.FC<MemoryStickerDrawerProps> = ({
         if (!cancelled) {
           setProcessingCutout(false);
           setCutoutStatus('');
-          setCustomError('Could not remove background. Try Keep Background mode.');
+          setCustomError('Could not process that image. Try Keep Background mode.');
         }
       });
 
@@ -208,18 +215,85 @@ export const MemoryStickerDrawer: React.FC<MemoryStickerDrawerProps> = ({
     };
   }, [sourceImg, cutoutMode, customShape]);
 
-  const sheetStickers = useMemo(() => {
-    const all = MEMORY_STICKERS_BY_UNIVERSE[browseUniverse] || [];
-    if (category === 'all') return all;
-    return all.filter((s) => s.category === category);
-  }, [browseUniverse, category]);
+  // 1. Filtered Vision Board Illustrated Die-Cut Stickers (sheet-1 & sheet-2)
+  const filteredVisionSheetStickers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const pool =
+      q.length > 0
+        ? ALL_SHEET_STICKERS
+        : browseUniverse === 'all'
+          ? ALL_SHEET_STICKERS
+          : SHEET_STICKERS_BY_UNIVERSE[browseUniverse] || [];
 
-  const handlePhotoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!q) return pool;
+    return pool.filter(
+      (s) =>
+        s.label.toLowerCase().includes(q) ||
+        s.universeId.replace(/-/g, ' ').includes(q) ||
+        (s.writable && 'writable note polaroid caption write'.includes(q))
+    );
+  }, [browseUniverse, searchQuery]);
+
+  // 2. Filtered EXISTING Memory Scrapbook Stickers (all 665+ preserved!)
+  const filteredMemoryStickers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    let pool =
+      q.length > 0
+        ? ALL_MEMORY_STICKERS
+        : browseUniverse === 'all'
+          ? ALL_MEMORY_STICKERS
+          : MEMORY_STICKERS_BY_UNIVERSE[browseUniverse] || [];
+
+    if (memoryCategory !== 'all') {
+      pool = pool.filter((s) => s.category === memoryCategory);
+    }
+
+    if (!q) return pool;
+    return pool.filter(
+      (s) =>
+        s.label.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q) ||
+        s.universeId.replace(/-/g, ' ').includes(q)
+    );
+  }, [browseUniverse, memoryCategory, searchQuery]);
+
+  // 3. Filtered Classic Theme Label Stickers (all 350+ preserved!)
+  const filteredClassicStickers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const pool =
+      q.length > 0
+        ? ALL_THEME_STICKERS
+        : browseUniverse === 'all'
+          ? ALL_THEME_STICKERS
+          : THEME_STICKERS_BY_UNIVERSE[browseUniverse] || [];
+
+    if (!q) return pool;
+    return pool.filter(
+      (s) => s.label.toLowerCase().includes(q) || s.keywords.includes(q)
+    );
+  }, [browseUniverse, searchQuery]);
+
+  const orderedBadges = useMemo(() => {
+    return [...OFFICIAL_ENAMEL_BADGES].sort((a, b) => {
+      if (a.universeId === activeUniverseId) return -1;
+      if (b.universeId === activeUniverseId) return 1;
+      return 0;
+    });
+  }, [activeUniverseId]);
+
+  if (!open) return null;
+
+  const totalStickerCount =
+    ALL_SHEET_STICKERS.length + ALL_MEMORY_STICKERS.length + ALL_THEME_STICKERS.length;
+
+  const handlePhotoFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setCustomError('');
+    setCutoutNote('');
     subjectCacheRef.current = null;
+    setTab('custom');
 
     const reader = new FileReader();
     reader.onload = () => {
@@ -227,545 +301,882 @@ export const MemoryStickerDrawer: React.FC<MemoryStickerDrawerProps> = ({
       img.onload = () => {
         setSourceImg(img);
         if (!customLabel.trim()) {
-          setCustomLabel(file.name.replace(/\.[^.]+$/, '').slice(0, 28) || 'Photo Sticker');
+          setCustomLabel(file.name.replace(/\.[^.]+$/, '').slice(0, 28) || 'My Sticker');
         }
       };
-      img.onerror = () => setCustomError('Could not decode that image file.');
+      img.onerror = () => setCustomError('Could not load that image file.');
       img.src = String(reader.result || '');
     };
     reader.readAsDataURL(file);
   };
 
-  const handleSaveCustomSticker = () => {
-    if (!previewDataUrl || creatingCustom || processingCutout) return;
+  const handleConfirmCreateSticker = async () => {
+    if (!sourceImg || creatingCustom || processingCutout) return;
     setCreatingCustom(true);
+    setCustomError('');
     try {
+      const dataUrl =
+        previewDataUrl || (await renderPhotoToDieCutDataUrl(sourceImg, customShape));
       const asset: CustomStickerAsset = {
         id: `mem_custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-        label: customLabel.trim() || 'Photo Sticker',
+        label: customLabel.trim() || 'My Sticker',
         shape: customShape,
         cutoutMode,
-        dataUrl: previewDataUrl,
+        dataUrl,
         createdAt: Date.now(),
       };
       onCreateCustomSticker(asset);
       setSourceImg(null);
+      subjectCacheRef.current = null;
       setPreviewDataUrl('');
       setCustomLabel('');
-      subjectCacheRef.current = null;
+      setCutoutNote('');
+    } catch {
+      setCustomError('Could not create sticker. Please try a smaller photo.');
     } finally {
       setCreatingCustom(false);
     }
   };
 
-  if (!open) return null;
-
-  const activeSheetMeta = MEMORY_STICKER_SHEETS[browseUniverse];
+  const handleSubmitEmoji = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = emojiInput.trim();
+    if (!cleaned) return;
+    onAddEmojiSticker(cleaned.slice(0, 12), emojiBacking);
+    setEmojiInput('');
+  };
 
   return (
     <div
-      className="fixed inset-0 z-[65] flex justify-end bg-black/45 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Add Memory Scrapbook Sticker"
-      onClick={onClose}
+      className={`p-4 sm:p-5 space-y-4 ${cardClass}`}
+      style={{
+        backgroundColor: 'var(--era-surface)',
+        color: 'var(--era-text-primary)',
+        border: '1.5px solid var(--era-border-strong)',
+        borderRadius: 'var(--era-radius-card)',
+        boxShadow: 'var(--era-card-shadow)',
+      }}
     >
-      <div
-        className="w-full max-w-[440px] h-full flex flex-col overflow-hidden"
-        style={{
-          backgroundColor: 'var(--era-surface)',
-          color: 'var(--era-text-primary)',
-          borderLeft: '2px solid var(--era-border-strong)',
-          boxShadow: '-12px 0 36px rgba(0, 0, 0, 0.28)',
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div
-          className="px-4 py-3.5 border-b flex items-center justify-between gap-2 shrink-0"
-          style={{
-            backgroundColor: 'var(--era-surface-alt)',
-            borderColor: 'var(--era-border)',
-          }}
-        >
-          <div className="min-w-0">
-            <h2 className="text-sm font-extrabold era-display flex items-center gap-1.5">
-              <Sticker className="w-4 h-4 shrink-0" style={{ color: 'var(--era-accent)' }} />
-              Memory Sticker Studio
+      {/* Hidden shared photo upload input */}
+      <input
+        ref={uploadInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handlePhotoFileSelected}
+        className="hidden"
+      />
+
+      {/* Top Studio Header — Exact Match to Reference Image 2 */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Sticker className="w-4 h-4 shrink-0" style={{ color: 'var(--era-accent)' }} />
+          <div>
+            <h2 className="text-sm sm:text-base font-bold era-display">
+              Stickers &amp; Enamel Badges Studio
             </h2>
-            <p className="text-[11px] truncate" style={{ color: 'var(--era-text-muted)' }}>
-              Click any sticker to place it on your scrapbook board
+            <p className="text-[11px]" style={{ color: 'var(--era-text-muted)' }}>
+              Click any sticker or badge to drop it onto your Memories Board. Writable Polaroids &amp; notes support custom text!
             </p>
           </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setTab('custom');
+              uploadInputRef.current?.click();
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-opacity hover:opacity-90"
+            style={{
+              backgroundColor: 'var(--era-accent)',
+              color: 'var(--era-accent-text)',
+              borderRadius: 'var(--era-radius-button)',
+            }}
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Upload Photo → Create Sticker
+          </button>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close sticker studio"
-            className="p-1.5 rounded-lg hover:opacity-80"
+            aria-label="Close Stickers & Enamel Badges Studio"
+            className="p-1.5 rounded-lg transition-opacity hover:opacity-80"
             style={{
-              backgroundColor: 'var(--era-surface)',
+              backgroundColor: 'var(--era-surface-alt)',
+              color: 'var(--era-text-muted)',
               border: '1px solid var(--era-border)',
-              color: 'var(--era-text-secondary)',
             }}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+      </div>
 
-        {/* Top Studio Tabs */}
-        <div
-          className="px-4 py-2.5 border-b grid grid-cols-3 gap-1.5 shrink-0"
-          style={{ borderColor: 'var(--era-border)' }}
-        >
-          {(
-            [
-              { id: 'theme', label: 'Theme Stickers', icon: Sparkles },
-              { id: 'emoji', label: 'Emoji Stickers', icon: Smile },
-              { id: 'photo', label: 'Photo → Sticker', icon: Scissors },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className="flex items-center justify-center gap-1.5 px-2.5 py-2 text-[11px] font-bold transition-colors whitespace-nowrap"
+      {/* 4 Primary Tabs */}
+      <div
+        className="flex flex-wrap items-center gap-1.5 border-b pb-3"
+        style={{ borderColor: 'var(--era-border)' }}
+      >
+        {(
+          [
+            { id: 'stickers', label: `Theme Stickers (${totalStickerCount})`, icon: Sparkles },
+            { id: 'badges', label: 'Enamel Badges (10)', icon: Award },
+            { id: 'emoji', label: 'Emoji Sticker', icon: Smile },
+            { id: 'custom', label: `My Stickers (${customStickers.length})`, icon: ImagePlus },
+          ] as const
+        ).map((t) => {
+          const Icon = t.icon;
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition-colors"
+              style={{
+                backgroundColor: active ? 'var(--era-accent)' : 'var(--era-surface-alt)',
+                color: active ? 'var(--era-accent-text)' : 'var(--era-text-secondary)',
+                border: '1px solid var(--era-border-strong)',
+                borderRadius: 'var(--era-radius-button)',
+              }}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: MERGED THEME STICKERS (VISION ILLUSTRATED + EXISTING MEMORY SCRAPBOOK + CLASSIC) */}
+      {tab === 'stickers' && (
+        <div className="space-y-3">
+          <div className="flex flex-col md:flex-row gap-2.5 items-stretch md:items-center justify-between">
+            {/* Search Box */}
+            <div className="relative flex-1 max-w-sm">
+              <Search
+                className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                style={{ color: 'var(--era-text-muted)' }}
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search stickers (polaroid, pow, croissant, cat, memories...)"
+                className="w-full pl-8 pr-8 py-1.5 text-xs outline-none"
                 style={{
-                  backgroundColor: active ? 'var(--era-accent)' : 'var(--era-surface-alt)',
-                  color: active ? 'var(--era-accent-text)' : 'var(--era-text-secondary)',
-                  border: active ? '1px solid transparent' : '1px solid var(--era-border)',
+                  backgroundColor: 'var(--era-surface-alt)',
+                  color: 'var(--era-text-primary)',
+                  border: '1px solid var(--era-border-strong)',
+                  borderRadius: 'var(--era-radius-input)',
+                }}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2"
+                  style={{ color: 'var(--era-text-muted)' }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Horizontal Scrollable Theme Filter Pills */}
+            <div className="flex items-center gap-1 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setBrowseUniverse(activeUniverseId);
+                }}
+                className="px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                style={{
+                  backgroundColor:
+                    browseUniverse === activeUniverseId && !searchQuery
+                      ? 'var(--era-accent-soft)'
+                      : 'var(--era-surface-alt)',
+                  color:
+                    browseUniverse === activeUniverseId && !searchQuery
+                      ? 'var(--era-accent)'
+                      : 'var(--era-text-secondary)',
+                  border: '1px solid var(--era-border)',
                   borderRadius: 'var(--era-radius-button)',
                 }}
               >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                {t.label}
+                Active Theme
               </button>
-            );
-          })}
-        </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setBrowseUniverse('all');
+                }}
+                className="px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                style={{
+                  backgroundColor:
+                    browseUniverse === 'all' && !searchQuery
+                      ? 'var(--era-accent-soft)'
+                      : 'var(--era-surface-alt)',
+                  color:
+                    browseUniverse === 'all' && !searchQuery
+                      ? 'var(--era-accent)'
+                      : 'var(--era-text-secondary)',
+                  border: '1px solid var(--era-border)',
+                  borderRadius: 'var(--era-radius-button)',
+                }}
+              >
+                All 10
+              </button>
+              {UNIVERSE_DISPLAY_ORDER.map((u) => {
+                if (u.id === activeUniverseId) return null;
+                const selected = browseUniverse === u.id && !searchQuery;
+                return (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setBrowseUniverse(u.id);
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: selected
+                        ? 'var(--era-accent-soft)'
+                        : 'var(--era-surface-alt)',
+                      color: selected ? 'var(--era-accent)' : 'var(--era-text-secondary)',
+                      border: '1px solid var(--era-border)',
+                      borderRadius: 'var(--era-radius-button)',
+                    }}
+                  >
+                    {u.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {tab === 'theme' && (
-            <>
-              {/* Theme Sheet Selector (defaults to Active Theme!) */}
+          {/* Scrollable Merged Sticker Vault */}
+          <div
+            className="max-h-96 overflow-y-auto pr-1.5 space-y-5 p-2.5 rounded-xl"
+            style={{
+              backgroundColor: 'var(--era-surface-alt)',
+              border: '1px solid var(--era-border)',
+            }}
+          >
+            {/* Section 1: Illustrated Die-Cut Stickers (Vision Board Official Sheet Art) */}
+            {filteredVisionSheetStickers.length > 0 && (
               <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between px-1">
+                  <p
+                    className="text-[10px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--era-accent)' }}
+                  >
+                    Illustrated Die-Cut Stickers ({filteredVisionSheetStickers.length})
+                  </p>
                   <span
-                    className="text-[11px] font-bold uppercase tracking-wider"
+                    className="inline-flex items-center gap-1 text-[10px]"
                     style={{ color: 'var(--era-text-muted)' }}
                   >
-                    {activeSheetMeta.title} Sheet ({sheetStickers.length})
+                    <Pencil className="w-2.5 h-2.5" /> = writable caption
                   </span>
-                  <select
-                    value={browseUniverse}
-                    onChange={(e) => {
-                      setBrowseUniverse(e.target.value as UniverseId);
-                      setCategory('all');
-                    }}
-                    aria-label="Choose theme sticker sheet"
-                    className="px-2 py-1 text-[11px] font-semibold outline-none"
-                    style={{
-                      backgroundColor: 'var(--era-surface-alt)',
-                      color: 'var(--era-text-primary)',
-                      border: '1px solid var(--era-border-strong)',
-                      borderRadius: 'var(--era-radius-input)',
-                    }}
-                  >
-                    {UNIVERSE_ORDER.map((uid) => (
-                      <option key={uid} value={uid}>
-                        {MEMORY_STICKER_SHEETS[uid].title}
-                        {uid === activeUniverseId ? ' (Active)' : ''}
-                      </option>
-                    ))}
-                  </select>
                 </div>
-
-                {/* Category Filter Pills */}
-                <div className="flex flex-wrap gap-1.5">
-                  {CATEGORY_TABS.map((cat) => {
-                    const active = category === cat.id;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setCategory(cat.id)}
-                        className="px-2.5 py-1 text-[11px] font-semibold transition-colors"
-                        style={{
-                          backgroundColor: active ? 'var(--era-accent)' : 'var(--era-surface-alt)',
-                          color: active ? 'var(--era-accent-text)' : 'var(--era-text-secondary)',
-                          border: '1px solid var(--era-border)',
-                          borderRadius: 'var(--era-radius-button)',
-                        }}
-                      >
-                        {cat.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Exact Cropped Sticker Grid */}
-              <div className="grid grid-cols-4 gap-2.5">
-                {sheetStickers.map((def) => (
-                  <button
-                    key={def.id}
-                    type="button"
-                    onClick={() => onAddMemorySticker(def)}
-                    title={`Place ${def.label}`}
-                    className="group p-2 flex items-center justify-center aspect-square transition-transform hover:scale-105 active:scale-95"
-                    style={{
-                      backgroundColor: 'var(--era-surface-alt)',
-                      border: '1px solid var(--era-border)',
-                      borderRadius: 'var(--era-radius-input)',
-                    }}
-                  >
-                    <MemoryStickerImage
-                      stickerId={def.id}
-                      className="w-full h-full max-w-[74px] max-h-[74px]"
-                    />
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-
-          {tab === 'emoji' && (
-            <div className="space-y-4">
-              <div
-                className="p-3.5 space-y-3"
-                style={{
-                  backgroundColor: 'var(--era-surface-alt)',
-                  border: '1px solid var(--era-border)',
-                  borderRadius: 'var(--era-radius-card)',
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold">Custom Emoji Sticker</span>
-                  <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={emojiBacking}
-                      onChange={(e) => setEmojiBacking(e.target.checked)}
-                      style={{ accentColor: 'var(--era-accent)' }}
-                    />
-                    Die-cut white backing
-                  </label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    maxLength={8}
-                    value={emojiInput}
-                    onChange={(e) => setEmojiInput(e.target.value)}
-                    placeholder="Type or paste any emoji (e.g. 🧸)"
-                    className="flex-1 px-3 py-2 text-sm outline-none"
-                    style={{
-                      backgroundColor: 'var(--era-surface)',
-                      color: 'var(--era-text-primary)',
-                      border: '1px solid var(--era-border-strong)',
-                      borderRadius: 'var(--era-radius-input)',
-                    }}
-                  />
-                  <button
-                    type="button"
-                    disabled={!emojiInput.trim()}
-                    onClick={() => {
-                      if (!emojiInput.trim()) return;
-                      onAddEmojiSticker(emojiInput.trim(), emojiBacking);
-                      setEmojiInput('');
-                    }}
-                    className="px-3.5 py-2 text-xs font-bold disabled:opacity-45"
-                    style={{
-                      backgroundColor: 'var(--era-accent)',
-                      color: 'var(--era-accent-text)',
-                      borderRadius: 'var(--era-radius-button)',
-                    }}
-                  >
-                    Place
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-6 gap-2">
-                {QUICK_EMOJIS.map((em, i) => (
-                  <button
-                    key={`${em}-${i}`}
-                    type="button"
-                    onClick={() => onAddEmojiSticker(em, emojiBacking)}
-                    className="aspect-square flex items-center justify-center text-2xl transition-transform hover:scale-110 active:scale-95"
-                    style={{
-                      backgroundColor: 'var(--era-surface-alt)',
-                      border: '1px solid var(--era-border)',
-                      borderRadius: 'var(--era-radius-input)',
-                    }}
-                    title={`Place ${em} sticker`}
-                  >
-                    {em}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {tab === 'photo' && (
-            <div className="space-y-4">
-              <div
-                className="p-4 space-y-3"
-                style={{
-                  backgroundColor: 'var(--era-surface-alt)',
-                  border: '1px solid var(--era-border)',
-                  borderRadius: 'var(--era-radius-card)',
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold">Photo → Die-Cut Sticker</p>
-                    <p className="text-[11px]" style={{ color: 'var(--era-text-muted)' }}>
-                      Convert any photo into a white-bordered scrapbook cutout
-                    </p>
-                  </div>
-                  <input
-                    ref={uploadInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handlePhotoFile}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => uploadInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold shrink-0"
-                    style={{
-                      backgroundColor: 'var(--era-accent)',
-                      color: 'var(--era-accent-text)',
-                      borderRadius: 'var(--era-radius-button)',
-                    }}
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    Upload Photo
-                  </button>
-                </div>
-
-                {sourceImg && (
-                  <div className="space-y-3 pt-2 border-t" style={{ borderColor: 'var(--era-border)' }}>
-                    {/* Cutout Mode Toggle */}
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {(
-                        [
-                          { id: 'keep-bg', label: 'Shaped Die-Cut' },
-                          { id: 'remove-bg', label: 'Cut Out Subject' },
-                        ] as const
-                      ).map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => setCutoutMode(m.id)}
-                          className="px-2.5 py-1.5 text-[11px] font-bold"
+                <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 gap-2">
+                  {filteredVisionSheetStickers.map((stk) => (
+                    <button
+                      key={stk.id}
+                      type="button"
+                      onClick={() => onAddVisionSheetSticker(stk)}
+                      title={
+                        stk.writable
+                          ? `Drop "${stk.label}" (double-click on board to write a custom note!)`
+                          : `Drop "${stk.label}" onto board`
+                      }
+                      className="group relative flex flex-col items-center justify-center p-2 rounded-lg transition-transform hover:-translate-y-0.5 hover:scale-105"
+                      style={{
+                        backgroundColor: 'var(--era-surface)',
+                        border: '1px solid var(--era-border)',
+                      }}
+                    >
+                      {stk.writable && (
+                        <span
+                          className="absolute top-1 right-1 p-0.5 rounded"
+                          title="Writable sticker — add custom text on board"
                           style={{
-                            backgroundColor:
-                              cutoutMode === m.id ? 'var(--era-accent)' : 'var(--era-surface)',
-                            color:
-                              cutoutMode === m.id
-                                ? 'var(--era-accent-text)'
-                                : 'var(--era-text-secondary)',
+                            backgroundColor: 'var(--era-accent-soft)',
+                            color: 'var(--era-accent)',
+                          }}
+                        >
+                          <Pencil className="w-2.5 h-2.5" />
+                        </span>
+                      )}
+                      <div className="h-14 flex items-center justify-center">
+                        <SheetStickerImage stickerId={stk.id} size={52} />
+                      </div>
+                      <span
+                        className="mt-1 text-[10px] font-semibold text-center leading-tight line-clamp-1 w-full"
+                        style={{ color: 'var(--era-text-secondary)' }}
+                      >
+                        {stk.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Section 2: Existing Memory Scrapbook Stickers (100% Preserved — All 665+ Across 10 Themes!) */}
+            {(filteredMemoryStickers.length > 0 || memoryCategory !== 'all') && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <p
+                    className="text-[10px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--era-accent)' }}
+                  >
+                    Memory Scrapbook Stickers ({filteredMemoryStickers.length})
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {MEMORY_CATEGORY_TABS.map((cat) => {
+                      const active = memoryCategory === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setMemoryCategory(cat.id)}
+                          className="px-2 py-0.5 text-[10px] font-semibold transition-colors"
+                          style={{
+                            backgroundColor: active ? 'var(--era-accent)' : 'var(--era-surface)',
+                            color: active ? 'var(--era-accent-text)' : 'var(--era-text-secondary)',
                             border: '1px solid var(--era-border)',
                             borderRadius: 'var(--era-radius-button)',
                           }}
                         >
-                          {m.label}
+                          {cat.label}
                         </button>
-                      ))}
-                    </div>
+                      );
+                    })}
+                  </div>
+                </div>
+                {filteredMemoryStickers.length > 0 ? (
+                  <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 gap-2">
+                    {filteredMemoryStickers.map((def) => (
+                      <button
+                        key={def.id}
+                        type="button"
+                        onClick={() => onAddMemorySticker(def)}
+                        title={`Drop "${def.label}" onto Memories board`}
+                        className="group flex flex-col items-center justify-center p-2 rounded-lg transition-transform hover:-translate-y-0.5 hover:scale-105"
+                        style={{
+                          backgroundColor: 'var(--era-surface)',
+                          border: '1px solid var(--era-border)',
+                        }}
+                      >
+                        <div className="h-14 w-full flex items-center justify-center">
+                          <MemoryStickerImage
+                            stickerId={def.id}
+                            className="w-13 h-13 max-w-[54px] max-h-[54px]"
+                          />
+                        </div>
+                        <span
+                          className="mt-1 text-[10px] font-semibold text-center leading-tight line-clamp-1 w-full"
+                          style={{ color: 'var(--era-text-secondary)' }}
+                        >
+                          {def.label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] px-1 py-2" style={{ color: 'var(--era-text-muted)' }}>
+                    No Memory Scrapbook stickers in this category filter. Try switching to All.
+                  </p>
+                )}
+              </div>
+            )}
 
-                    {/* Shape Selector */}
-                    {cutoutMode === 'keep-bg' && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {DIE_CUT_SHAPES.map((sh) => (
-                          <button
-                            key={sh.id}
-                            type="button"
-                            onClick={() => setCustomShape(sh.id)}
-                            className="px-2.5 py-1 text-[11px] font-semibold"
-                            style={{
-                              backgroundColor:
-                                customShape === sh.id
-                                  ? 'var(--era-accent-soft)'
-                                  : 'var(--era-surface)',
-                              color:
-                                customShape === sh.id
-                                  ? 'var(--era-accent)'
-                                  : 'var(--era-text-secondary)',
-                              border: '1px solid var(--era-border)',
-                              borderRadius: 'var(--era-radius-button)',
-                            }}
-                          >
-                            {sh.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Live Preview */}
-                    <div
-                      className="h-44 flex flex-col items-center justify-center p-3"
+            {/* Section 3: Classic Theme Label Stickers (100% Preserved!) */}
+            {filteredClassicStickers.length > 0 && (
+              <div className="space-y-2">
+                <p
+                  className="text-[10px] font-bold uppercase tracking-wider px-1"
+                  style={{ color: 'var(--era-text-muted)' }}
+                >
+                  Classic Theme Collection ({filteredClassicStickers.length})
+                </p>
+                <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 gap-2">
+                  {filteredClassicStickers.map((stk) => (
+                    <button
+                      key={stk.id}
+                      type="button"
+                      onClick={() => onAddClassicThemeSticker(stk.id, stk.universeId)}
+                      title={`Drop "${stk.label}" onto board`}
+                      className="group flex flex-col items-center justify-center p-2 rounded-lg transition-transform hover:-translate-y-0.5 hover:scale-105"
                       style={{
-                        backgroundColor: 'var(--era-surface)',
-                        border: '1px dashed var(--era-border-strong)',
-                        borderRadius: 'var(--era-radius-input)',
+                        backgroundColor: stk.featured ? 'var(--era-surface)' : 'transparent',
+                        border: stk.featured
+                          ? '1px solid var(--era-border-strong)'
+                          : '1px solid transparent',
                       }}
                     >
-                      {processingCutout ? (
-                        <div className="flex flex-col items-center gap-2 text-xs">
-                          <Loader2
-                            className="w-5 h-5 animate-spin"
-                            style={{ color: 'var(--era-accent)' }}
-                          />
-                          <span style={{ color: 'var(--era-text-muted)' }}>
-                            {cutoutStatus || 'Processing sticker...'}
-                          </span>
-                        </div>
-                      ) : previewDataUrl ? (
-                        <img
-                          src={previewDataUrl}
-                          alt="Die-cut sticker preview"
-                          className="max-h-36 max-w-full object-contain"
-                          style={{
-                            filter: 'drop-shadow(0 4px 10px rgba(15, 23, 42, 0.25))',
-                          }}
+                      <DieCutSticker stickerId={stk.id} size={54} />
+                      <span
+                        className="mt-1 text-[10px] font-semibold text-center leading-tight line-clamp-1 w-full"
+                        style={{ color: 'var(--era-text-secondary)' }}
+                      >
+                        {stk.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {filteredVisionSheetStickers.length === 0 &&
+              filteredMemoryStickers.length === 0 &&
+              filteredClassicStickers.length === 0 && (
+                <div
+                  className="py-8 text-center text-xs"
+                  style={{ color: 'var(--era-text-muted)' }}
+                >
+                  No stickers match “{searchQuery}”. Try another keyword or switch to Emoji Sticker!
+                </div>
+              )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: OFFICIAL ENAMEL BADGES (10) */}
+      {tab === 'badges' && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 max-h-80 overflow-y-auto p-1">
+          {orderedBadges.map((b) => {
+            const isCurrent = b.universeId === activeUniverseId;
+            return (
+              <button
+                key={b.universeId}
+                type="button"
+                onClick={() => onAddBadge(b.universeId)}
+                className="group flex flex-col items-center p-3 rounded-xl text-center transition-all hover:-translate-y-0.5"
+                style={{
+                  backgroundColor: isCurrent ? 'var(--era-accent-soft)' : 'var(--era-surface-alt)',
+                  border: isCurrent
+                    ? '1.5px solid var(--era-accent)'
+                    : '1px solid var(--era-border)',
+                }}
+              >
+                <PremiumBadge
+                  universeId={b.universeId}
+                  size={86}
+                  className="group-hover:scale-105 transition-transform"
+                />
+                <p className="mt-2 text-[11px] font-bold leading-tight">{b.title}</p>
+                <p className="text-[10px] mt-0.5" style={{ color: 'var(--era-text-muted)' }}>
+                  {b.universeLabel}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* TAB 3: EMOJI STICKER */}
+      {tab === 'emoji' && (
+        <div className="space-y-3">
+          <form
+            onSubmit={handleSubmitEmoji}
+            className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center"
+          >
+            <input
+              type="text"
+              value={emojiInput}
+              onChange={(e) => setEmojiInput(e.target.value)}
+              placeholder="Type or paste ANY emoji from your keyboard (e.g. 🦋, 🥂, 🏔️)..."
+              className="flex-1 px-3 py-2 text-sm outline-none"
+              style={{
+                backgroundColor: 'var(--era-surface-alt)',
+                color: 'var(--era-text-primary)',
+                border: '1px solid var(--era-border-strong)',
+                borderRadius: 'var(--era-radius-input)',
+              }}
+            />
+            <label
+              className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer px-2"
+              style={{ color: 'var(--era-text-secondary)' }}
+            >
+              <input
+                type="checkbox"
+                checked={emojiBacking}
+                onChange={(e) => setEmojiBacking(e.target.checked)}
+              />
+              White die-cut border
+            </label>
+            <button
+              type="submit"
+              disabled={!emojiInput.trim()}
+              className="px-4 py-2 text-xs font-bold disabled:opacity-45 whitespace-nowrap"
+              style={{
+                backgroundColor: 'var(--era-accent)',
+                color: 'var(--era-accent-text)',
+                borderRadius: 'var(--era-radius-button)',
+              }}
+            >
+              Drop on Board
+            </button>
+          </form>
+
+          <div
+            className="grid grid-cols-6 sm:grid-cols-10 gap-1.5 p-2.5 rounded-xl"
+            style={{
+              backgroundColor: 'var(--era-surface-alt)',
+              border: '1px solid var(--era-border)',
+            }}
+          >
+            {QUICK_EMOJIS.map((em) => (
+              <button
+                key={em}
+                type="button"
+                onClick={() => onAddEmojiSticker(em, emojiBacking)}
+                className="h-10 rounded-lg text-2xl flex items-center justify-center transition-transform hover:scale-115"
+                style={{ backgroundColor: 'var(--era-surface)' }}
+                title={`Drop ${em} sticker`}
+              >
+                {em}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: MY STICKERS (UPLOAD PHOTO -> CREATE STICKER + SAVED TRAY) */}
+      {tab === 'custom' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div
+            className="p-4 rounded-xl space-y-3"
+            style={{
+              backgroundColor: 'var(--era-surface-alt)',
+              border: '1px solid var(--era-border)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p
+                className="text-xs font-bold uppercase tracking-wider"
+                style={{ color: 'var(--era-text-secondary)' }}
+              >
+                Photo → Die-Cut Sticker Maker
+              </p>
+              <button
+                type="button"
+                onClick={() => uploadInputRef.current?.click()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold"
+                style={{
+                  backgroundColor: 'var(--era-surface)',
+                  color: 'var(--era-accent)',
+                  border: '1px solid var(--era-border-strong)',
+                  borderRadius: 'var(--era-radius-button)',
+                }}
+              >
+                <Upload className="w-3 h-3" />
+                {sourceImg ? 'Choose Another Photo' : 'Select Photo'}
+              </button>
+            </div>
+
+            {customError && (
+              <p className="text-xs font-semibold" style={{ color: 'var(--era-danger)' }}>
+                {customError}
+              </p>
+            )}
+
+            {sourceImg ? (
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <p
+                    className="text-[10px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--era-text-muted)' }}
+                  >
+                    Cutout Mode
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCutoutMode('keep-bg')}
+                      className="flex items-center justify-center gap-1.5 px-2.5 py-2 text-[11px] font-bold transition-colors"
+                      style={{
+                        backgroundColor:
+                          cutoutMode === 'keep-bg' ? 'var(--era-accent)' : 'var(--era-surface)',
+                        color:
+                          cutoutMode === 'keep-bg'
+                            ? 'var(--era-accent-text)'
+                            : 'var(--era-text-secondary)',
+                        border: '1px solid var(--era-border-strong)',
+                        borderRadius: 'var(--era-radius-button)',
+                      }}
+                    >
+                      <ImagePlus className="w-3.5 h-3.5" />
+                      Keep Background
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCutoutMode('remove-bg')}
+                      className="flex items-center justify-center gap-1.5 px-2.5 py-2 text-[11px] font-bold transition-colors"
+                      style={{
+                        backgroundColor:
+                          cutoutMode === 'remove-bg' ? 'var(--era-accent)' : 'var(--era-surface)',
+                        color:
+                          cutoutMode === 'remove-bg'
+                            ? 'var(--era-accent-text)'
+                            : 'var(--era-text-secondary)',
+                        border: '1px solid var(--era-border-strong)',
+                        borderRadius: 'var(--era-radius-button)',
+                      }}
+                    >
+                      <Scissors className="w-3.5 h-3.5" />
+                      Subject / Human Only
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-4">
+                  <div
+                    className="w-36 h-36 rounded-xl flex items-center justify-center shrink-0 p-2 relative overflow-hidden"
+                    style={{
+                      backgroundImage:
+                        'repeating-conic-gradient(rgba(128,128,128,0.14) 0% 25%, transparent 0% 50%)',
+                      backgroundSize: '14px 14px',
+                      border: '1px solid var(--era-border)',
+                    }}
+                  >
+                    {processingCutout ? (
+                      <div
+                        className="flex flex-col items-center justify-center gap-1.5 text-center p-2"
+                        style={{ color: 'var(--era-text-primary)' }}
+                      >
+                        <Loader2
+                          className="w-6 h-6 animate-spin"
+                          style={{ color: 'var(--era-accent)' }}
                         />
-                      ) : null}
-                    </div>
+                        <span className="text-[10px] font-semibold leading-tight">
+                          {cutoutStatus || 'Removing background...'}
+                        </span>
+                      </div>
+                    ) : previewDataUrl ? (
+                      <img
+                        src={previewDataUrl}
+                        alt="Die-cut sticker preview"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : null}
+                  </div>
+
+                  <div className="flex-1 w-full space-y-2.5">
+                    {cutoutMode === 'keep-bg' ? (
+                      <div>
+                        <p
+                          className="text-[10px] font-bold uppercase tracking-wider mb-1"
+                          style={{ color: 'var(--era-text-muted)' }}
+                        >
+                          Die-Cut Shape
+                        </p>
+                        <div className="flex flex-wrap gap-1">
+                          {DIE_CUT_SHAPES.map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => setCustomShape(s.id)}
+                              className="px-2.5 py-1 text-[11px] font-semibold"
+                              style={{
+                                backgroundColor:
+                                  customShape === s.id ? 'var(--era-accent)' : 'var(--era-surface)',
+                                color:
+                                  customShape === s.id
+                                    ? 'var(--era-accent-text)'
+                                    : 'var(--era-text-secondary)',
+                                border: '1px solid var(--era-border-strong)',
+                                borderRadius: 'var(--era-radius-button)',
+                              }}
+                            >
+                              {s.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] leading-snug" style={{ color: 'var(--era-text-secondary)' }}>
+                        Removes the background around the person or main subject and adds a crisp
+                        white vinyl die-cut border.
+                      </p>
+                    )}
 
                     {cutoutNote && (
-                      <p className="text-[11px]" style={{ color: 'var(--era-text-muted)' }}>
+                      <p className="text-[10px] font-medium" style={{ color: 'var(--era-text-muted)' }}>
                         {cutoutNote}
                       </p>
                     )}
-                    {customError && (
-                      <p className="text-[11px] font-semibold" style={{ color: 'var(--era-danger)' }}>
-                        {customError}
-                      </p>
-                    )}
 
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        maxLength={40}
-                        value={customLabel}
-                        onChange={(e) => setCustomLabel(e.target.value)}
-                        placeholder="Sticker label..."
-                        className="flex-1 px-2.5 py-1.5 text-xs outline-none"
-                        style={{
-                          backgroundColor: 'var(--era-surface)',
-                          color: 'var(--era-text-primary)',
-                          border: '1px solid var(--era-border)',
-                          borderRadius: 'var(--era-radius-input)',
-                        }}
-                      />
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={customLabel}
+                      onChange={(e) => setCustomLabel(e.target.value)}
+                      placeholder="Sticker name (optional)..."
+                      className="w-full px-2.5 py-1.5 text-xs outline-none"
+                      style={{
+                        backgroundColor: 'var(--era-surface)',
+                        color: 'var(--era-text-primary)',
+                        border: '1px solid var(--era-border-strong)',
+                        borderRadius: 'var(--era-radius-input)',
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      disabled={creatingCustom || processingCutout || !previewDataUrl}
+                      onClick={() => void handleConfirmCreateSticker()}
+                      className="w-full py-2 text-xs font-bold disabled:opacity-50"
+                      style={{
+                        backgroundColor: 'var(--era-accent)',
+                        color: 'var(--era-accent-text)',
+                        borderRadius: 'var(--era-radius-button)',
+                      }}
+                    >
+                      {processingCutout
+                        ? 'Processing Cutout...'
+                        : creatingCustom
+                          ? 'Creating...'
+                          : 'Create & Drop on Board'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => uploadInputRef.current?.click()}
+                className="w-full py-7 px-4 rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-2 text-center transition-opacity hover:opacity-85"
+                style={{
+                  borderColor: 'var(--era-border-strong)',
+                  backgroundColor: 'var(--era-surface)',
+                }}
+              >
+                <ImagePlus className="w-7 h-7" style={{ color: 'var(--era-accent)' }} />
+                <p className="text-xs font-bold">
+                  Upload any photo to turn it into a die-cut sticker
+                </p>
+                <p className="text-[11px]" style={{ color: 'var(--era-text-muted)' }}>
+                  Keep Background (5 shapes) OR cut out Subject / Human Only with a white sticker border.
+                </p>
+              </button>
+            )}
+          </div>
+
+          <div
+            className="p-4 rounded-xl space-y-2.5"
+            style={{
+              backgroundColor: 'var(--era-surface-alt)',
+              border: '1px solid var(--era-border)',
+            }}
+          >
+            <p
+              className="text-xs font-bold uppercase tracking-wider"
+              style={{ color: 'var(--era-text-secondary)' }}
+            >
+              My Saved Stickers ({customStickers.length})
+            </p>
+            {customStickers.length === 0 ? (
+              <div
+                className="py-10 text-center text-xs"
+                style={{ color: 'var(--era-text-muted)' }}
+              >
+                Your custom photo stickers will be saved here so you can reuse them anytime.
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-60 overflow-y-auto pr-1">
+                {customStickers.map((asset) => {
+                  const isConfirming = confirmDeleteId === asset.id;
+                  return (
+                    <div
+                      key={asset.id}
+                      className="group relative flex flex-col items-center p-2 rounded-lg"
+                      style={{
+                        backgroundColor: 'var(--era-surface)',
+                        border: isConfirming
+                          ? '1.5px solid var(--era-danger)'
+                          : '1px solid var(--era-border)',
+                      }}
+                    >
                       <button
                         type="button"
-                        disabled={!previewDataUrl || processingCutout || creatingCustom}
-                        onClick={handleSaveCustomSticker}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold disabled:opacity-45"
-                        style={{
-                          backgroundColor: 'var(--era-accent)',
-                          color: 'var(--era-accent-text)',
-                          borderRadius: 'var(--era-radius-button)',
-                        }}
+                        onClick={() => onReuseCustomSticker(asset)}
+                        title={`Drop "${asset.label}" onto board`}
+                        className="w-16 h-16 flex items-center justify-center hover:scale-105 transition-transform"
                       >
-                        <Check className="w-3.5 h-3.5" />
-                        Save &amp; Place
+                        <img
+                          src={asset.dataUrl}
+                          alt={asset.label}
+                          className="w-full h-full object-contain"
+                        />
                       </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Saved Custom Stickers Tray */}
-              <div className="space-y-2">
-                <p
-                  className="text-[11px] font-bold uppercase tracking-wider"
-                  style={{ color: 'var(--era-text-muted)' }}
-                >
-                  Your Photo Stickers ({customStickers.length})
-                </p>
-                {customStickers.length === 0 ? (
-                  <div
-                    className="p-6 text-center space-y-1"
-                    style={{
-                      backgroundColor: 'var(--era-surface-alt)',
-                      border: '1px dashed var(--era-border)',
-                      borderRadius: 'var(--era-radius-input)',
-                    }}
-                  >
-                    <ImagePlus className="w-5 h-5 mx-auto opacity-55" />
-                    <p className="text-xs font-semibold">No custom photo stickers yet</p>
-                    <p className="text-[11px]" style={{ color: 'var(--era-text-muted)' }}>
-                      Upload any photo above to cut it into a die-cut sticker!
-                    </p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {customStickers.map((asset) => (
-                      <div
-                        key={asset.id}
-                        className="relative group p-2 flex flex-col items-center gap-1"
-                        style={{
-                          backgroundColor: 'var(--era-surface-alt)',
-                          border: '1px solid var(--era-border)',
-                          borderRadius: 'var(--era-radius-input)',
-                        }}
+                      <span
+                        className="text-[10px] font-semibold truncate w-full text-center mt-1"
+                        style={{ color: 'var(--era-text-secondary)' }}
                       >
-                        <button
-                          type="button"
-                          onClick={() => onReuseCustomSticker(asset)}
-                          className="w-full aspect-square flex items-center justify-center transition-transform hover:scale-105"
-                          title={`Place ${asset.label}`}
-                        >
-                          <img
-                            src={asset.dataUrl}
-                            alt={asset.label}
-                            className="max-w-full max-h-full object-contain"
-                          />
-                        </button>
-                        <span className="text-[10px] truncate w-full text-center">
-                          {asset.label}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (confirmDeleteId === asset.id) {
-                              onDeleteCustomSticker(asset.id);
-                              setConfirmDeleteId(null);
-                            } else {
-                              setConfirmDeleteId(asset.id);
-                            }
-                          }}
-                          aria-label={`Delete ${asset.label}`}
-                          className="absolute top-1 right-1 p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity"
+                        {asset.label}
+                      </span>
+
+                      {isConfirming ? (
+                        <div
+                          className="absolute inset-0 rounded-lg flex flex-col items-center justify-center gap-1.5 p-1.5 text-center"
                           style={{
-                            backgroundColor:
-                              confirmDeleteId === asset.id
-                                ? 'var(--era-danger)'
-                                : 'var(--era-surface)',
-                            color:
-                              confirmDeleteId === asset.id ? '#ffffff' : 'var(--era-danger)',
+                            backgroundColor: 'rgba(15, 23, 42, 0.92)',
+                            color: '#F8FAFC',
                           }}
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <span className="text-[10px] font-bold">Delete?</span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                onDeleteCustomSticker(asset.id);
+                              }}
+                              aria-label={`Confirm delete ${asset.label}`}
+                              className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded text-[10px] font-bold"
+                              style={{ backgroundColor: '#DC2626', color: '#FFFFFF' }}
+                            >
+                              <Check className="w-2.5 h-2.5" />
+                              Yes
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              aria-label="Cancel delete"
+                              className="px-2 py-0.5 rounded text-[10px] font-semibold"
+                              style={{ backgroundColor: 'rgba(255,255,255,0.16)', color: '#F8FAFC' }}
+                            >
+                              No
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(asset.id)}
+                          aria-label={`Delete ${asset.label}`}
+                          title="Delete custom sticker"
+                          className="absolute top-1 right-1 p-1 rounded-full opacity-75 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                          style={{ backgroundColor: 'rgba(220, 38, 38, 0.9)', color: '#FFFFFF' }}
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
                         </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

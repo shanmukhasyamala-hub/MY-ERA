@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
-import type { Memory } from '../types';
+import type { Memory, UniverseId } from '../types';
 import type { CustomStickerAsset } from '../services/visionBoardStorage';
 import {
   computeDefaultMemoryCardLayout,
@@ -49,9 +49,12 @@ import {
   type MemoryCardLayout,
   type StickyNoteColor,
 } from '../services/memoryBoardStorage';
-import type { MemorySheetStickerDef } from '../utils/stickerSheetSlicer';
+import type { MemorySheetStickerDef, SheetStickerDef } from '../utils/stickerSheetSlicer';
 import { VisionBoardSurface } from './visionBoardThemes';
 import { MemoryStickerImage } from './MemoryStickerImage';
+import { SheetStickerImage } from './SheetStickerImage';
+import { DieCutSticker } from './visionBoardStickers';
+import { OFFICIAL_ENAMEL_BADGES, PremiumBadge } from './PremiumBadge';
 import { MemoryStickerDrawer } from './MemoryStickerDrawer';
 import { exportMemoryScrapbookBoard } from '../utils/memoryBoardExport';
 
@@ -582,6 +585,66 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
     notify('Sticker placed', undefined, 'success');
   };
 
+  const handleAddVisionSheetSticker = (def: SheetStickerDef) => {
+    playThemeTapSound();
+    const spawn = nextSpawnCoords(def.writable ? 150 : 115);
+    const id = `vstk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    addBoardElement({
+      id,
+      type: 'vision-sheet-sticker',
+      x: spawn.x,
+      y: spawn.y,
+      rotation: spawn.rotation,
+      scale: def.writable ? 1.15 : 1,
+      zIndex: spawn.zIndex,
+      stickerId: def.id,
+      universeId: def.universeId,
+      label: def.label,
+      writable: Boolean(def.writable),
+      caption: def.writable ? '' : undefined,
+    });
+    notify(
+      def.writable ? 'Writable sticker placed — double-click to write!' : 'Sticker placed',
+      undefined,
+      'success'
+    );
+  };
+
+  const handleAddClassicThemeSticker = (classicStickerId: string, universeId: UniverseId) => {
+    playThemeTapSound();
+    const spawn = nextSpawnCoords(108);
+    addBoardElement({
+      id: `cst_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      type: 'classic-theme-sticker',
+      x: spawn.x,
+      y: spawn.y,
+      rotation: spawn.rotation,
+      scale: 1,
+      zIndex: spawn.zIndex,
+      classicStickerId,
+      universeId,
+    });
+    notify('Sticker placed', undefined, 'success');
+  };
+
+  const handleAddEnamelBadge = (badgeUniverseId: UniverseId) => {
+    playThemeTapSound();
+    const badgeInfo = OFFICIAL_ENAMEL_BADGES.find((b) => b.universeId === badgeUniverseId);
+    const spawn = nextSpawnCoords(118);
+    addBoardElement({
+      id: `bdg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      type: 'enamel-badge',
+      x: spawn.x,
+      y: spawn.y,
+      rotation: spawn.rotation,
+      scale: 1,
+      zIndex: spawn.zIndex,
+      badgeUniverseId,
+      label: badgeInfo?.title || 'Enamel Badge',
+    });
+    notify('Enamel badge pinned to board!', undefined, 'success');
+  };
+
   const handleAddEmojiSticker = (emoji: string, withBacking: boolean) => {
     playThemeTapSound();
     const spawn = nextSpawnCoords(86);
@@ -1005,18 +1068,20 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
               type="button"
               onClick={() => {
                 playThemeTapSound();
-                setStickerDrawerOpen(true);
+                setStickerDrawerOpen((prev) => !prev);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-opacity hover:opacity-90"
               style={{
-                backgroundColor: 'var(--era-accent-soft)',
-                color: 'var(--era-accent)',
+                backgroundColor: stickerDrawerOpen
+                  ? 'var(--era-accent)'
+                  : 'var(--era-accent-soft)',
+                color: stickerDrawerOpen ? 'var(--era-accent-text)' : 'var(--era-accent)',
                 border: '1px solid var(--era-border-strong)',
                 borderRadius: 'var(--era-radius-button)',
               }}
             >
               <Sticker className="w-3.5 h-3.5" />
-              + Add Sticker
+              {stickerDrawerOpen ? 'Hide Stickers & Badges' : '+ Stickers & Badges'}
             </button>
           </div>
 
@@ -1095,6 +1160,23 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Inline Collapsible Stickers & Enamel Badges Studio (Exact Vision Studio + All Memories Stickers) */}
+      <MemoryStickerDrawer
+        open={stickerDrawerOpen}
+        activeUniverseId={theme.id}
+        customStickers={customStickers}
+        cardClass={cardClass}
+        onClose={() => setStickerDrawerOpen(false)}
+        onAddMemorySticker={handleAddMemorySheetSticker}
+        onAddVisionSheetSticker={handleAddVisionSheetSticker}
+        onAddClassicThemeSticker={handleAddClassicThemeSticker}
+        onAddBadge={handleAddEnamelBadge}
+        onAddEmojiSticker={handleAddEmojiSticker}
+        onCreateCustomSticker={handleCreateCustomSticker}
+        onReuseCustomSticker={handleReuseCustomSticker}
+        onDeleteCustomSticker={handleDeleteCustomSticker}
+      />
 
       {/* ================= CONTINUOUS TACTILE SCRAPBOOK BOARD CANVAS ================= */}
       <div
@@ -1341,19 +1423,6 @@ export const MemoryScrapbookBoard: React.FC<MemoryScrapbookBoardProps> = ({
           </div>
         </VisionBoardSurface>
       </div>
-
-      {/* Memory Sticker Studio Drawer */}
-      <MemoryStickerDrawer
-        open={stickerDrawerOpen}
-        activeUniverseId={theme.id}
-        customStickers={customStickers}
-        onClose={() => setStickerDrawerOpen(false)}
-        onAddMemorySticker={handleAddMemorySheetSticker}
-        onAddEmojiSticker={handleAddEmojiSticker}
-        onCreateCustomSticker={handleCreateCustomSticker}
-        onReuseCustomSticker={handleReuseCustomSticker}
-        onDeleteCustomSticker={handleDeleteCustomSticker}
-      />
     </div>
   );
 };
@@ -1808,7 +1877,9 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
           <button type="button" onClick={onSendBack} title="Send backward" className="p-1 hover:opacity-75">
             <ArrowDownToLine className="w-3.5 h-3.5" />
           </button>
-          {(el.type === 'sticky-note' || el.type === 'ticket-stamp') && (
+          {(el.type === 'sticky-note' ||
+            el.type === 'ticket-stamp' ||
+            (el.type === 'vision-sheet-sticker' && el.writable)) && (
             <button type="button" onClick={onToggleEdit} title="Edit text" className="p-1 hover:opacity-75">
               <Pencil className="w-3.5 h-3.5" />
             </button>
@@ -1848,6 +1919,121 @@ const BoardCanvasElement: React.FC<BoardCanvasElementProps> = ({
             alt={el.label}
             className="w-[108px] h-[108px]"
           />
+        </div>
+      )}
+
+      {/* 1B. ILLUSTRATED DIE-CUT STICKER (WITH OPTIONAL WRITABLE CAPTION) */}
+      {el.type === 'vision-sheet-sticker' && el.stickerId && (
+        <div
+          className="relative p-1 rounded-lg flex flex-col items-center"
+          style={{
+            outline: isSelected ? '2px dashed var(--era-accent)' : 'none',
+            outlineOffset: '3px',
+          }}
+          onDoubleClick={() => {
+            if (el.writable) onToggleEdit();
+          }}
+        >
+          <SheetStickerImage stickerId={el.stickerId} size={el.writable ? 124 : 104} />
+          {el.writable && (
+            isEditing ? (
+              <div
+                className="mt-1.5 w-36 p-1.5 rounded-lg shadow-lg space-y-1"
+                data-export-hide="true"
+                style={{
+                  backgroundColor: 'var(--era-surface)',
+                  border: '1.5px solid var(--era-accent)',
+                }}
+              >
+                <input
+                  type="text"
+                  maxLength={60}
+                  autoFocus
+                  value={el.caption || ''}
+                  onChange={(e) => onPatch({ caption: e.target.value }, false)}
+                  onBlur={() => onPatch({}, true)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      onPatch({}, true);
+                      onToggleEdit();
+                    }
+                  }}
+                  placeholder="Write caption..."
+                  className="w-full px-1.5 py-1 text-xs rounded outline-none"
+                  style={{
+                    backgroundColor: 'var(--era-surface-alt)',
+                    color: 'var(--era-text-primary)',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPatch({}, true);
+                    onToggleEdit();
+                  }}
+                  className="w-full py-0.5 text-[10px] font-bold rounded"
+                  style={{
+                    backgroundColor: 'var(--era-accent)',
+                    color: 'var(--era-accent-text)',
+                  }}
+                >
+                  Save Note
+                </button>
+              </div>
+            ) : el.caption ? (
+              <span
+                className="mt-0.5 px-2 py-0.5 rounded max-w-[140px] text-center text-[15px] leading-tight break-words shadow-sm"
+                style={{
+                  fontFamily: "'Caveat', cursive",
+                  backgroundColor: 'rgba(255, 253, 248, 0.92)',
+                  color: '#2B231D',
+                  border: '1px solid rgba(120, 98, 76, 0.25)',
+                }}
+              >
+                {el.caption}
+              </span>
+            ) : isSelected ? (
+              <button
+                type="button"
+                data-export-hide="true"
+                onClick={onToggleEdit}
+                className="mt-1 px-2 py-0.5 rounded text-[10px] font-semibold"
+                style={{
+                  backgroundColor: 'var(--era-surface)',
+                  color: 'var(--era-accent)',
+                  border: '1px solid var(--era-border-strong)',
+                }}
+              >
+                + Write caption
+              </button>
+            ) : null
+          )}
+        </div>
+      )}
+
+      {/* 1C. CLASSIC THEME LABEL STICKER */}
+      {el.type === 'classic-theme-sticker' && el.classicStickerId && (
+        <div
+          className="p-1 rounded-lg"
+          style={{
+            outline: isSelected ? '2px dashed var(--era-accent)' : 'none',
+            outlineOffset: '3px',
+          }}
+        >
+          <DieCutSticker stickerId={el.classicStickerId} size={96} />
+        </div>
+      )}
+
+      {/* 1D. OFFICIAL COLLECTIBLE ENAMEL BADGE */}
+      {el.type === 'enamel-badge' && el.badgeUniverseId && (
+        <div
+          className="p-1 rounded-lg"
+          style={{
+            outline: isSelected ? '2px dashed var(--era-accent)' : 'none',
+            outlineOffset: '3px',
+          }}
+        >
+          <PremiumBadge universeId={el.badgeUniverseId} size={102} />
         </div>
       )}
 
