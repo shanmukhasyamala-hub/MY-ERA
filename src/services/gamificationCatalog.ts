@@ -1,4 +1,5 @@
 import { computeLevelFromXp, getPastDateKeys } from '../utils/lifeMath';
+import { loadVisionBoardLocal } from './visionBoardStorage';
 import type {
   AttendanceLog,
   FinancialTransaction,
@@ -16,32 +17,45 @@ import type {
   WellnessLog,
 } from '../types';
 
+export type BadgeGroupId =
+  | 'weekly-monthly'
+  | 'vision-dreams'
+  | 'focus-study'
+  | 'brain-memories'
+  | 'wellness-money'
+  | 'annual-specials';
+
 export interface AchievementBadge {
   id: string;
+  slotIndex: number; // Exact 0..23 slot on the 10 official theme achievement sheets
   title: string;
-  category: 'Focus' | 'Habits' | 'Education' | 'Wellness' | 'Finance' | 'Creative';
+  subtitle?: string;
+  group: BadgeGroupId;
+  groupLabel: string;
+  category: 'Streaks' | 'Vision Board' | 'Focus & Study' | 'Memories & Brain' | 'Wellness & Money' | 'Annual Specials';
+  xpReward: number;
+  annualReset: boolean;
   description: string;
   criteria: string;
   progress: number;
   target: number;
   unlocked: boolean;
-  iconKey:
-    | 'quest'
-    | 'streak'
-    | 'study'
-    | 'attendance'
-    | 'meds'
-    | 'hydration'
-    | 'dream'
-    | 'milestone'
-    | 'project'
-    | 'memory'
-    | 'finance'
-    | 'level'
-    | 'note'
-    | 'mission'
-    | 'balance'
-    | 'master';
+  unlockedDate: string;
+}
+
+export interface EraYearArchive {
+  year: number;
+  activeDays: number[];
+  earnedBadges: Array<{
+    id: string;
+    slotIndex: number;
+    title: string;
+    xpReward: number;
+    category: AchievementBadge['category'];
+    unlockedDate: string;
+  }>;
+  totalBadgeXp: number;
+  isCurrentYear: boolean;
 }
 
 export interface MissionChallengeItem {
@@ -72,6 +86,15 @@ export interface EvaluatedCollectible extends ThemeCollectible {
   equipped: boolean;
 }
 
+export const BADGE_GROUP_LABELS: Record<BadgeGroupId, string> = {
+  'weekly-monthly': 'Weekly & Monthly Streaks',
+  'vision-dreams': 'Vision Board & Dream Milestones',
+  'focus-study': 'Focus, Study & Projects',
+  'brain-memories': 'Brain, Diary & Memories',
+  'wellness-money': 'Wellness & My Money',
+  'annual-specials': 'Feel-Good & Annual Specials',
+};
+
 const LEVEL_TITLES = [
   'New Dawn',
   'Steady Spark',
@@ -98,6 +121,128 @@ export function getIsoWeekKey(dateKey: string): string {
   const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
   const weekNo = Math.ceil((((dt.getTime() - yearStart.getTime()) / 86_400_000) + 1) / 7);
   return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+/**
+ * Maps a YYYY-MM-DD key to the fixed 366-day leap-calendar day index (1..366)
+ * so every month/day maps cleanly onto the 366-day badge calendar sheets:
+ * Jan 1..31 -> 1..31, Feb 1..29 -> 32..60, Mar 1..31 -> 61..91, ..., Dec 31 -> 366.
+ */
+const MONTH_START_DOY_366 = [1, 32, 61, 92, 122, 153, 183, 214, 245, 275, 306, 336];
+
+export function dateKeyToCalendarDay366(dateKey: string): { year: number; dayOfYear: number } | null {
+  if (!dateKey || !/^\d{4}-\d{2}-\d{2}/.test(dateKey)) return null;
+  const year = Number(dateKey.slice(0, 4));
+  const month = Number(dateKey.slice(5, 7));
+  const day = Number(dateKey.slice(8, 10));
+  if (!Number.isFinite(year) || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const doy = MONTH_START_DOY_366[month - 1] + (day - 1);
+  return { year, dayOfYear: Math.max(1, Math.min(366, doy)) };
+}
+
+export function formatFriendlyDate(dateKey: string): string {
+  if (!dateKey || !/^\d{4}-\d{2}-\d{2}/.test(dateKey)) return dateKey || 'Today';
+  const dt = new Date(`${dateKey.slice(0, 10)}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return dateKey;
+  return dt.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function getPdfCapsuleStorageKey(uid: string): string {
+  return `my_era_pdf_capsule_exported_v1_${uid}`;
+}
+
+export function markPdfTimeCapsuleExported(uid: string | undefined, dateKey?: string): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    const val = dateKey || new Date().toISOString().slice(0, 10);
+    window.localStorage.setItem(getPdfCapsuleStorageKey(uid), val);
+  } catch {
+    // ignore storage quota
+  }
+}
+
+function hasPdfTimeCapsuleExported(uid: string | undefined): string | null {
+  if (!uid || typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(getPdfCapsuleStorageKey(uid));
+  } catch {
+    return null;
+  }
+}
+
+function recordAndReadVisitedUniverses(uid: string | undefined, activeUniverse: UniverseId): string[] {
+  if (!uid || typeof window === 'undefined') return [activeUniverse];
+  const key = `my_era_visited_universes_v1_${uid}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    const list: string[] = raw ? JSON.parse(raw) : [];
+    const set = new Set<string>(Array.isArray(list) ? list : []);
+    set.add(activeUniverse);
+    const next = Array.from(set);
+    window.localStorage.setItem(key, JSON.stringify(next));
+    return next;
+  } catch {
+    return [activeUniverse];
+  }
+}
+
+function hasDiaryVaultConfigured(uid: string | undefined): boolean {
+  if (!uid || typeof window === 'undefined') return false;
+  try {
+    return Boolean(window.localStorage.getItem(`my_era_diary_storage_settings_v1_${uid}`));
+  } catch {
+    return false;
+  }
+}
+
+interface StoredHallOfEras {
+  [yearStr: string]: {
+    year: number;
+    activeDays: number[];
+    earnedBadges: EraYearArchive['earnedBadges'];
+  };
+}
+
+function syncHallOfErasLocal(
+  uid: string | undefined,
+  currentYear: number,
+  currentActiveDays: number[],
+  currentBadges: AchievementBadge[]
+): StoredHallOfEras {
+  if (!uid || typeof window === 'undefined') return {};
+  const key = `my_era_hall_of_eras_v1_${uid}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    const parsed: StoredHallOfEras = raw ? JSON.parse(raw) : {};
+    const safeStore: StoredHallOfEras =
+      parsed && typeof parsed === 'object' ? { ...parsed } : {};
+
+    // Always snapshot the current year so on Jan 1 rollover past year's badges are preserved forever
+    safeStore[String(currentYear)] = {
+      year: currentYear,
+      activeDays: currentActiveDays,
+      earnedBadges: currentBadges
+        .filter((b) => b.unlocked)
+        .map((b) => ({
+          id: b.id,
+          slotIndex: b.slotIndex,
+          title: b.title,
+          xpReward: b.xpReward,
+          category: b.category,
+          unlockedDate: b.unlockedDate,
+        })),
+    };
+
+    window.localStorage.setItem(key, JSON.stringify(safeStore));
+    return safeStore;
+  } catch {
+    return {};
+  }
 }
 
 export const THEME_COLLECTIBLES: ThemeCollectible[] = [
@@ -571,6 +716,78 @@ export function evaluateGamificationSnapshot(inputs: GamificationInputs) {
   const tz = profile?.timezone || 'UTC';
   const last7Keys = new Set(getPastDateKeys(tz, 7));
   const weekKey = getIsoWeekKey(todayKey);
+  const todayParsed = dateKeyToCalendarDay366(todayKey) || {
+    year: new Date().getFullYear(),
+    dayOfYear: 1,
+  };
+  const currentYear = todayParsed.year;
+  const currentDayOfYear = todayParsed.dayOfYear;
+  const currentYearPrefix = `${currentYear}-`;
+
+  // Collect all active dates by year across all real Firestore records
+  const activeDatesByYear = new Map<number, Set<string>>();
+  const registerDate = (dk: string | undefined) => {
+    if (!dk || !/^\d{4}-\d{2}-\d{2}/.test(dk)) return;
+    const clean = dk.slice(0, 10);
+    const yr = Number(clean.slice(0, 4));
+    if (!Number.isFinite(yr)) return;
+    let set = activeDatesByYear.get(yr);
+    if (!set) {
+      set = new Set<string>();
+      activeDatesByYear.set(yr, set);
+    }
+    set.add(clean);
+  };
+
+  tasks.filter((t) => t.completed).forEach((t) => registerDate(t.dueDate));
+  habitLogs.filter((l) => l.completed).forEach((l) => registerDate(l.dateKey));
+  attendanceLogs.forEach((l) => registerDate(l.dateKey));
+  medicationLogs.filter((l) => l.status === 'taken').forEach((l) => registerDate(l.dateKey));
+  wellnessLogs
+    .filter((w) => w.waterGlasses > 0 || w.sleepHours > 0 || w.mood > 0)
+    .forEach((w) => registerDate(w.dateKey));
+  notes.forEach((n) => registerDate(n.dateKey));
+  studySessions.forEach((s) => registerDate(s.dateKey));
+  memories.forEach((m) => registerDate(m.dateKey));
+  transactions.forEach((t) => registerDate(t.dateKey));
+
+  const currentYearDateSet = activeDatesByYear.get(currentYear) || new Set<string>();
+  const currentYearDateList = Array.from(currentYearDateSet).sort();
+
+  const activeDaysThisYearSet = new Set<number>();
+  let weekendActiveDaysThisYear = 0;
+  for (const dk of currentYearDateList) {
+    const parsed = dateKeyToCalendarDay366(dk);
+    if (parsed) activeDaysThisYearSet.add(parsed.dayOfYear);
+    const dt = new Date(`${dk}T12:00:00Z`);
+    const dow = dt.getUTCDay();
+    if (dow === 0 || dow === 6) weekendActiveDaysThisYear++;
+  }
+  const activeDaysThisYear = Array.from(activeDaysThisYearSet).sort((a, b) => a - b);
+
+  // Compute longest consecutive streak within current calendar year (resets Jan 1)
+  let longestActiveStreakThisYear = 0;
+  let runningStreak = 0;
+  let prevDayMs: number | null = null;
+  let gentleResetCount = 0;
+  for (const dk of currentYearDateList) {
+    const ms = Date.parse(`${dk}T12:00:00Z`);
+    if (prevDayMs === null) {
+      runningStreak = 1;
+    } else {
+      const diffDays = Math.round((ms - prevDayMs) / 86_400_000);
+      if (diffDays === 1) {
+        runningStreak++;
+      } else if (diffDays > 1) {
+        gentleResetCount++;
+        runningStreak = 1;
+      }
+    }
+    if (runningStreak > longestActiveStreakThisYear) {
+      longestActiveStreakThisYear = runningStreak;
+    }
+    prevDayMs = ms;
+  }
 
   // Live metrics from real Firestore data (zero fake stats)
   const completedTasksTotal = tasks.filter((t) => t.completed).length;
@@ -578,15 +795,16 @@ export function evaluateGamificationSnapshot(inputs: GamificationInputs) {
   const completedTasksWeek = tasks.filter(
     (t) => t.completed && (last7Keys.has(t.dueDate) || t.dueDate === todayKey)
   ).length;
+  const highPriorityTasksDone = tasks.filter((t) => t.completed && t.priority === 'high').length;
 
-  const completedHabitLogsTotal = habitLogs.filter((l) => l.completed).length;
   const completedHabitsToday = habitLogs.filter(
     (l) => l.completed && l.dateKey === todayKey
   ).length;
   const completedHabitsWeek = habitLogs.filter(
     (l) => l.completed && last7Keys.has(l.dateKey)
   ).length;
-  const bestStreak = habits.reduce((max, h) => Math.max(max, h.streak || 0), 0);
+  const bestHabitStreak = habits.reduce((max, h) => Math.max(max, h.streak || 0), 0);
+  const effectiveStreakThisYear = Math.max(longestActiveStreakThisYear, bestHabitStreak);
 
   const attendedTotal = attendanceLogs.filter((l) => l.status === 'attended').length;
   const attendanceToday = attendanceLogs.filter((l) => l.dateKey === todayKey).length;
@@ -601,11 +819,16 @@ export function evaluateGamificationSnapshot(inputs: GamificationInputs) {
 
   const todayWellness = wellnessLogs.find((w) => w.dateKey === todayKey);
   const waterToday = todayWellness?.waterGlasses ?? 0;
-  const wellnessDaysLogged = wellnessLogs.filter(
+  const hydrationGoalDays = wellnessLogs.filter(
+    (w) => w.waterGlasses >= Math.max(4, w.waterTarget || 8)
+  ).length;
+  const balancedWellnessDays = wellnessLogs.filter(
     (w) => w.waterGlasses > 0 || w.sleepHours > 0
   ).length;
 
   const notesToday = notes.filter((n) => n.dateKey === todayKey).length;
+  const voiceNotesCount = notes.filter((n) => n.source === 'voice').length;
+
   const studyMinutesTotal = studySessions.reduce(
     (sum, s) => sum + (s.durationMinutes || 0),
     0
@@ -615,12 +838,35 @@ export function evaluateGamificationSnapshot(inputs: GamificationInputs) {
     .reduce((sum, s) => sum + (s.durationMinutes || 0), 0);
   const studyToday = studySessions.filter((s) => s.dateKey === todayKey).length;
 
+  const activeGoals = goals.filter((g) => g.status !== 'archived');
   const completedGoals = goals.filter((g) => g.status === 'completed').length;
   const completedMilestones = goals.reduce(
     (sum, g) => sum + (g.milestones || []).filter((m) => m.done).length,
     0
   );
   const shippedProjects = projects.filter((p) => p.status === 'done').length;
+
+  // Vision Board live counts (from synced local cache)
+  const visionState = profile?.uid ? loadVisionBoardLocal(profile.uid) : null;
+  const visionPinnedItemsCount =
+    activeGoals.length + (visionState ? visionState.items.length : 0);
+  const customStickersCount = visionState ? visionState.customStickers.length : 0;
+
+  // Finance metrics
+  const currentMonthPrefix = todayKey.slice(0, 7);
+  const thisMonthExpenses = transactions
+    .filter((t) => t.type === 'expense' && (t.monthKey === currentMonthPrefix || t.dateKey.startsWith(currentMonthPrefix)))
+    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  const monthlyBudget = profile?.monthlyBudget ?? 0;
+  const withinBudgetWithLogs =
+    transactions.length >= 10 && (monthlyBudget <= 0 || thisMonthExpenses <= monthlyBudget);
+
+  // Additional real triggers
+  const pdfExportedDate = hasPdfTimeCapsuleExported(profile?.uid);
+  const visitedUniverses = recordAndReadVisitedUniverses(profile?.uid, activeUniverse);
+  const diaryConfigured = hasDiaryVaultConfigured(profile?.uid);
+
+  const friendlyToday = formatFriendlyDate(todayKey);
 
   // Daily Missions (gentle, achievable, zero penalties for skipping)
   const dailyMissions: MissionChallengeItem[] = [
@@ -728,185 +974,471 @@ export function evaluateGamificationSnapshot(inputs: GamificationInputs) {
     },
   ];
 
-  // 16 Achievement Badges
+  // =========================================================================
+  // 24 OFFICIAL ACHIEVEMENT BADGES (EXACT MATCH TO ALL 10 THEME SHEETS)
+  // =========================================================================
   const badges: AchievementBadge[] = [
+    // --- Panel 0: WEEKLY & MONTHLY STREAKS (Reset Jan 1 into Hall of Eras) ---
     {
-      id: 'first-quest',
-      title: 'First Step Taken',
-      category: 'Focus',
-      description: 'Every era starts with one finished action.',
-      criteria: 'Complete 1 task',
-      progress: Math.min(1, completedTasksTotal),
-      target: 1,
-      unlocked: completedTasksTotal >= 1,
-      iconKey: 'quest',
-    },
-    {
-      id: 'quest-ten',
-      title: 'Momentum Maker',
-      category: 'Focus',
-      description: 'Consistent action turning intentions into results.',
-      criteria: 'Complete 10 tasks',
-      progress: Math.min(10, completedTasksTotal),
-      target: 10,
-      unlocked: completedTasksTotal >= 10,
-      iconKey: 'quest',
-    },
-    {
-      id: 'habit-spark',
-      title: 'Rhythm Keeper',
-      category: 'Habits',
-      description: 'Showing up kindly, one habit check-in at a time.',
-      criteria: 'Log 5 habit check-ins',
-      progress: Math.min(5, completedHabitLogsTotal),
-      target: 5,
-      unlocked: completedHabitLogsTotal >= 5,
-      iconKey: 'streak',
-    },
-    {
-      id: 'seven-day-orbit',
-      title: 'Seven-Day Rhythm',
-      category: 'Habits',
-      description: 'Built a 7-day streak on any scheduled habit.',
-      criteria: 'Reach a 7-day habit streak',
-      progress: Math.min(7, bestStreak),
+      id: '7-day-spark',
+      slotIndex: 0,
+      title: '7-Day Spark',
+      group: 'weekly-monthly',
+      groupLabel: BADGE_GROUP_LABELS['weekly-monthly'],
+      category: 'Streaks',
+      xpReward: 250,
+      annualReset: true,
+      description: 'Sustained a 7-day daily or habit streak inside your current era.',
+      criteria: `Reach a 7-day streak in ${currentYear}`,
+      progress: Math.min(7, effectiveStreakThisYear),
       target: 7,
-      unlocked: bestStreak >= 7,
-      iconKey: 'streak',
+      unlocked: effectiveStreakThisYear >= 7,
+      unlockedDate: friendlyToday,
     },
     {
-      id: 'deep-focus',
-      title: 'Deep Study Explorer',
-      category: 'Education',
-      description: 'Dedicated focused study time logged in Education.',
+      id: 'two-week-rhythm',
+      slotIndex: 1,
+      title: 'Two-Week Rhythm',
+      group: 'weekly-monthly',
+      groupLabel: BADGE_GROUP_LABELS['weekly-monthly'],
+      category: 'Streaks',
+      xpReward: 400,
+      annualReset: true,
+      description: 'Fourteen days of steady rhythm turning intention into second nature.',
+      criteria: `Reach a 14-day streak in ${currentYear}`,
+      progress: Math.min(14, effectiveStreakThisYear),
+      target: 14,
+      unlocked: effectiveStreakThisYear >= 14,
+      unlockedDate: friendlyToday,
+    },
+    {
+      id: 'monthly-anchor',
+      slotIndex: 2,
+      title: 'Monthly Anchor',
+      group: 'weekly-monthly',
+      groupLabel: BADGE_GROUP_LABELS['weekly-monthly'],
+      category: 'Streaks',
+      xpReward: 750,
+      annualReset: true,
+      description: 'Anchored your year with 30 active check-in days.',
+      criteria: `Log 30 active days in ${currentYear}`,
+      progress: Math.min(30, activeDaysThisYear.length),
+      target: 30,
+      unlocked: activeDaysThisYear.length >= 30,
+      unlockedDate: friendlyToday,
+    },
+    {
+      id: 'weekend-warrior',
+      slotIndex: 3,
+      title: 'Weekend Warrior',
+      group: 'weekly-monthly',
+      groupLabel: BADGE_GROUP_LABELS['weekly-monthly'],
+      category: 'Streaks',
+      xpReward: 200,
+      annualReset: true,
+      description: 'Protected your personal momentum even across restful weekends.',
+      criteria: `Stay active on 4 weekend days in ${currentYear}`,
+      progress: Math.min(4, weekendActiveDaysThisYear),
+      target: 4,
+      unlocked: weekendActiveDaysThisYear >= 4,
+      unlockedDate: friendlyToday,
+    },
+
+    // --- Panel 1: VISION BOARD & DREAM MILESTONES ---
+    {
+      id: 'first-pin-placed',
+      slotIndex: 4,
+      title: 'First Pin Placed',
+      group: 'vision-dreams',
+      groupLabel: BADGE_GROUP_LABELS['vision-dreams'],
+      category: 'Vision Board',
+      xpReward: 100,
+      annualReset: false,
+      description: 'Pinned your very first dream or sticker onto your tactile Vision Board.',
+      criteria: 'Pin 1 dream or sticker on MY DREAMS',
+      progress: Math.min(1, visionPinnedItemsCount),
+      target: 1,
+      unlocked: visionPinnedItemsCount >= 1,
+      unlockedDate: friendlyToday,
+    },
+    {
+      id: 'custom-sticker-creator',
+      slotIndex: 5,
+      title: 'Custom Sticker Creator',
+      group: 'vision-dreams',
+      groupLabel: BADGE_GROUP_LABELS['vision-dreams'],
+      category: 'Vision Board',
+      xpReward: 150,
+      annualReset: false,
+      description: 'Turned a personal photo into a custom die-cut Vision Board sticker.',
+      criteria: 'Create 1 custom sticker in MY DREAMS',
+      progress: Math.min(1, customStickersCount),
+      target: 1,
+      unlocked: customStickersCount >= 1,
+      unlockedDate: friendlyToday,
+    },
+    {
+      id: 'board-architect',
+      slotIndex: 6,
+      title: 'Board Architect',
+      group: 'vision-dreams',
+      groupLabel: BADGE_GROUP_LABELS['vision-dreams'],
+      category: 'Vision Board',
+      xpReward: 300,
+      annualReset: false,
+      description: 'Curated a rich, layered Vision Board filled with dreams and keepsakes.',
+      criteria: 'Arrange 10+ dreams or stickers on your board',
+      progress: Math.min(10, visionPinnedItemsCount),
+      target: 10,
+      unlocked: visionPinnedItemsCount >= 10,
+      unlockedDate: friendlyToday,
+    },
+    {
+      id: 'dream-realized',
+      slotIndex: 7,
+      title: 'Dream Realized',
+      group: 'vision-dreams',
+      groupLabel: BADGE_GROUP_LABELS['vision-dreams'],
+      category: 'Vision Board',
+      xpReward: 1000,
+      annualReset: false,
+      description: 'Carried a cherished dream all the way from Vision Board into real life.',
+      criteria: 'Complete 1 dream in MY DREAMS',
+      progress: Math.min(1, completedGoals),
+      target: 1,
+      unlocked: completedGoals >= 1,
+      unlockedDate: friendlyToday,
+    },
+
+    // --- Panel 2: FOCUS, STUDY & PROJECTS ---
+    {
+      id: 'deep-work-diver',
+      slotIndex: 8,
+      title: 'Deep Work Diver',
+      group: 'focus-study',
+      groupLabel: BADGE_GROUP_LABELS['focus-study'],
+      category: 'Focus & Study',
+      xpReward: 200,
+      annualReset: false,
+      description: 'Completed deeply focused Pomodoro or study sessions with zero rush.',
       criteria: 'Log 60+ minutes of study sessions',
       progress: Math.min(60, studyMinutesTotal),
       target: 60,
       unlocked: studyMinutesTotal >= 60,
-      iconKey: 'study',
+      unlockedDate: friendlyToday,
     },
     {
-      id: 'class-regular',
-      title: 'Present & Accounted',
-      category: 'Education',
-      description: 'Tracked classes consistently to protect your target.',
-      criteria: 'Mark 5 classes attended',
-      progress: Math.min(5, attendedTotal),
+      id: 'exam-mode-ready',
+      slotIndex: 9,
+      title: 'Exam Mode Ready',
+      group: 'focus-study',
+      groupLabel: BADGE_GROUP_LABELS['focus-study'],
+      category: 'Focus & Study',
+      xpReward: 500,
+      annualReset: false,
+      description: 'Built dependable academic rhythm through steady class attendance and prep.',
+      criteria: 'Attend 5 classes or log 4 study sessions',
+      progress: Math.min(5, Math.max(attendedTotal, studySessions.length)),
       target: 5,
-      unlocked: attendedTotal >= 5,
-      iconKey: 'attendance',
+      unlocked: attendedTotal >= 5 || studySessions.length >= 4,
+      unlockedDate: friendlyToday,
     },
     {
-      id: 'med-guardian',
-      title: 'Care Routine Pro',
-      category: 'Wellness',
-      description: 'Stayed on top of personal medication reminders.',
-      criteria: 'Log 5 taken medication doses',
-      progress: Math.min(5, medsTakenTotal),
-      target: 5,
-      unlocked: medsTakenTotal >= 5,
-      iconKey: 'meds',
-    },
-    {
-      id: 'hydration-harmony',
-      title: 'Rest & Hydration',
-      category: 'Wellness',
-      description: 'Checked in with sleep or water tracking.',
-      criteria: 'Log wellness on 3 days',
-      progress: Math.min(3, wellnessDaysLogged),
-      target: 3,
-      unlocked: wellnessDaysLogged >= 3,
-      iconKey: 'hydration',
-    },
-    {
-      id: 'milestone-climber',
-      title: 'Milestone Climber',
-      category: 'Focus',
-      description: 'Broke big dreams into meaningful steps.',
-      criteria: 'Complete 3 dream milestones',
-      progress: Math.min(3, completedMilestones),
-      target: 3,
-      unlocked: completedMilestones >= 3,
-      iconKey: 'milestone',
-    },
-    {
-      id: 'dream-achiever',
-      title: 'Dream Realized',
-      category: 'Creative',
-      description: 'Turned a personal dream from vision into reality.',
-      criteria: 'Complete 1 goal or dream',
-      progress: Math.min(1, completedGoals),
-      target: 1,
-      unlocked: completedGoals >= 1,
-      iconKey: 'dream',
-    },
-    {
-      id: 'project-shipper',
+      id: 'builder-shipper',
+      slotIndex: 10,
       title: 'Builder & Shipper',
-      category: 'Focus',
-      description: 'Carried a personal project all the way to Done.',
+      group: 'focus-study',
+      groupLabel: BADGE_GROUP_LABELS['focus-study'],
+      category: 'Focus & Study',
+      xpReward: 1000,
+      annualReset: false,
+      description: 'Took a real project from first draft all the way across the finish line.',
       criteria: 'Finish 1 project in MY PROJECTS',
       progress: Math.min(1, shippedProjects),
       target: 1,
       unlocked: shippedProjects >= 1,
-      iconKey: 'project',
+      unlockedDate: friendlyToday,
     },
     {
-      id: 'memory-keeper',
+      id: 'early-bird',
+      slotIndex: 11,
+      title: 'Early Bird',
+      group: 'focus-study',
+      groupLabel: BADGE_GROUP_LABELS['focus-study'],
+      category: 'Focus & Study',
+      xpReward: 150,
+      annualReset: false,
+      description: 'Tackled key priority quests ahead of the curve.',
+      criteria: 'Complete 3 tasks (or 2 high-priority quests)',
+      progress: Math.min(3, Math.max(completedTasksTotal, highPriorityTasksDone)),
+      target: 3,
+      unlocked: completedTasksTotal >= 3 || highPriorityTasksDone >= 2,
+      unlockedDate: friendlyToday,
+    },
+
+    // --- Panel 3: BRAIN, DIARY & MEMORIES ---
+    {
+      id: 'voice-keeper',
+      slotIndex: 12,
+      title: 'Voice Keeper',
+      group: 'brain-memories',
+      groupLabel: BADGE_GROUP_LABELS['brain-memories'],
+      category: 'Memories & Brain',
+      xpReward: 150,
+      annualReset: false,
+      description: 'Captured fleeting thoughts effortlessly using Brain voice or quick notes.',
+      criteria: 'Record 1 voice note (or save 3 quick notes)',
+      progress: voiceNotesCount >= 1 ? 1 : Math.min(3, notes.length),
+      target: voiceNotesCount >= 1 ? 1 : 3,
+      unlocked: voiceNotesCount >= 1 || notes.length >= 3,
+      unlockedDate: friendlyToday,
+    },
+    {
+      id: 'era-chronicler',
+      slotIndex: 13,
       title: 'Era Chronicler',
-      category: 'Creative',
-      description: 'Saved meaningful moments for your future self.',
-      criteria: 'Capture 3 memories',
+      group: 'brain-memories',
+      groupLabel: BADGE_GROUP_LABELS['brain-memories'],
+      category: 'Memories & Brain',
+      xpReward: 300,
+      annualReset: false,
+      description: 'Preserved treasured Polaroid moments inside your MY MEMORIES gallery.',
+      criteria: 'Save 3 memories in MY MEMORIES',
       progress: Math.min(3, memories.length),
       target: 3,
       unlocked: memories.length >= 3,
-      iconKey: 'memory',
+      unlockedDate: friendlyToday,
     },
     {
-      id: 'mindful-spender',
-      title: 'Mindful Steward',
-      category: 'Finance',
-      description: 'Brought clarity to income and expenses in MY MONEY.',
-      criteria: 'Log 5 manual transactions',
+      id: 'secret-vault-writer',
+      slotIndex: 14,
+      title: 'Secret Vault Writer',
+      group: 'brain-memories',
+      groupLabel: BADGE_GROUP_LABELS['brain-memories'],
+      category: 'Memories & Brain',
+      xpReward: 250,
+      annualReset: false,
+      description: 'Opened a private sanctuary for honest reflections in Secret Diary.',
+      criteria: 'Configure Secret Diary vault or save 5 notes',
+      progress: diaryConfigured ? 1 : Math.min(5, notes.length),
+      target: diaryConfigured ? 1 : 5,
+      unlocked: diaryConfigured || notes.length >= 5,
+      unlockedDate: friendlyToday,
+    },
+    {
+      id: 'pdf-time-capsule',
+      slotIndex: 15,
+      title: 'PDF Time Capsule',
+      group: 'brain-memories',
+      groupLabel: BADGE_GROUP_LABELS['brain-memories'],
+      category: 'Memories & Brain',
+      xpReward: 150,
+      annualReset: false,
+      description: 'Exported a keepsake Vision Board or Achievement Card to treasure offline.',
+      criteria: 'Export your Vision Board or an Achievement PNG',
+      progress: pdfExportedDate ? 1 : 0,
+      target: 1,
+      unlocked: Boolean(pdfExportedDate),
+      unlockedDate: pdfExportedDate ? formatFriendlyDate(pdfExportedDate) : friendlyToday,
+    },
+
+    // --- Panel 4: WELLNESS & MY MONEY ---
+    {
+      id: 'hydration-hero',
+      slotIndex: 16,
+      title: 'Hydration Hero',
+      group: 'wellness-money',
+      groupLabel: BADGE_GROUP_LABELS['wellness-money'],
+      category: 'Wellness & Money',
+      xpReward: 200,
+      annualReset: false,
+      description: 'Met your daily hydration goal across multiple wellness check-ins.',
+      criteria: 'Reach your daily water target on 3 days',
+      progress: Math.min(3, hydrationGoalDays),
+      target: 3,
+      unlocked: hydrationGoalDays >= 3,
+      unlockedDate: friendlyToday,
+    },
+    {
+      id: 'balanced-era',
+      slotIndex: 17,
+      title: 'Balanced Era',
+      group: 'wellness-money',
+      groupLabel: BADGE_GROUP_LABELS['wellness-money'],
+      category: 'Wellness & Money',
+      xpReward: 300,
+      annualReset: false,
+      description: 'Balanced rest, water, and self-care routines with gentle consistency.',
+      criteria: 'Log wellness or medication care across 5 days',
+      progress: Math.min(5, balancedWellnessDays + Math.min(5, medsTakenTotal)),
+      target: 5,
+      unlocked: balancedWellnessDays + medsTakenTotal >= 5,
+      unlockedDate: friendlyToday,
+    },
+    {
+      id: 'smart-saver',
+      slotIndex: 18,
+      title: 'Smart Saver',
+      group: 'wellness-money',
+      groupLabel: BADGE_GROUP_LABELS['wellness-money'],
+      category: 'Wellness & Money',
+      xpReward: 300,
+      annualReset: false,
+      description: 'Brought mindful clarity to every rupee and expense in MY MONEY.',
+      criteria: 'Log 5 transactions in MY MONEY',
       progress: Math.min(5, transactions.length),
       target: 5,
       unlocked: transactions.length >= 5,
-      iconKey: 'finance',
+      unlockedDate: friendlyToday,
     },
     {
-      id: 'brain-dumper',
-      title: 'Clear Mind',
-      category: 'Creative',
-      description: 'Captured thoughts quickly via text or voice notes.',
-      criteria: 'Save 3 quick notes',
-      progress: Math.min(3, notes.length),
-      target: 3,
-      unlocked: notes.length >= 3,
-      iconKey: 'note',
+      id: 'budget-boss',
+      slotIndex: 19,
+      title: 'Budget Boss',
+      group: 'wellness-money',
+      groupLabel: BADGE_GROUP_LABELS['wellness-money'],
+      category: 'Wellness & Money',
+      xpReward: 500,
+      annualReset: false,
+      description: 'Tracked your finances consistently while staying inside your monthly plan.',
+      criteria: 'Log 10+ transactions within your monthly budget',
+      progress: Math.min(10, transactions.length),
+      target: 10,
+      unlocked: withinBudgetWithLogs,
+      unlockedDate: friendlyToday,
+    },
+
+    // --- Panel 5: FEEL-GOOD & ANNUAL SPECIALS ---
+    {
+      id: 'gentle-reset',
+      slotIndex: 20,
+      title: 'Gentle Reset',
+      group: 'annual-specials',
+      groupLabel: BADGE_GROUP_LABELS['annual-specials'],
+      category: 'Annual Specials',
+      xpReward: 200,
+      annualReset: false,
+      description: 'Returned with self-compassion after a pause — progress never demands perfection.',
+      criteria: 'Return kindly after a quiet day (or 2+ active days)',
+      progress: Math.min(2, gentleResetCount > 0 ? 2 : activeDaysThisYear.length),
+      target: 2,
+      unlocked: gentleResetCount > 0 || activeDaysThisYear.length >= 2,
+      unlockedDate: friendlyToday,
     },
     {
-      id: 'mission-claimer',
-      title: 'Reward Collector',
-      category: 'Habits',
-      description: 'Celebrated progress by claiming daily or weekly missions.',
-      criteria: 'Claim 3 missions or challenges',
-      progress: Math.min(3, claimedSet.size),
-      target: 3,
-      unlocked: claimedSet.size >= 3,
-      iconKey: 'mission',
+      id: 'all-universe-collector',
+      slotIndex: 21,
+      title: 'All-Universe Collector',
+      group: 'annual-specials',
+      groupLabel: BADGE_GROUP_LABELS['annual-specials'],
+      category: 'Annual Specials',
+      xpReward: 1200,
+      annualReset: false,
+      description: 'Visited all 10 MY ERA theme worlds from Pastel Scrapbook to Cat & Mouse Chase.',
+      criteria: 'Explore all 10 MY ERA themes',
+      progress: Math.min(10, visitedUniverses.length),
+      target: 10,
+      unlocked: visitedUniverses.length >= 10,
+      unlockedDate: friendlyToday,
     },
     {
-      id: 'level-five-luminary',
-      title: 'Era Luminary',
-      category: 'Creative',
-      description: 'Reached Level 5 across all pillars of your life.',
-      criteria: 'Reach Life Level 5 (1,000+ XP)',
-      progress: Math.min(5, levelInfo.level),
-      target: 5,
-      unlocked: levelInfo.level >= 5,
-      iconKey: 'level',
+      id: 'annual-era-keeper',
+      slotIndex: 22,
+      title: 'Annual Era Keeper',
+      group: 'annual-specials',
+      groupLabel: BADGE_GROUP_LABELS['annual-specials'],
+      category: 'Annual Specials',
+      xpReward: 2500,
+      annualReset: true,
+      description: 'Showed up for half the year — archived permanently in your Hall of Eras.',
+      criteria: `Log 180 active days in ${currentYear}`,
+      progress: Math.min(180, activeDaysThisYear.length),
+      target: 180,
+      unlocked: activeDaysThisYear.length >= 180,
+      unlockedDate: friendlyToday,
+    },
+    {
+      id: 'day-366-grand-master',
+      slotIndex: 23,
+      title: 'Day 366 · Grand Master',
+      subtitle: 'You Have Done Well',
+      group: 'annual-specials',
+      groupLabel: BADGE_GROUP_LABELS['annual-specials'],
+      category: 'Annual Specials',
+      xpReward: 10000,
+      annualReset: true,
+      description: 'Completed the ultimate 366-day calendar milestone. You Have Done Well.',
+      criteria: `Complete all 366 daily badges in ${currentYear}`,
+      progress: Math.min(366, activeDaysThisYear.length),
+      target: 366,
+      unlocked: activeDaysThisYear.length >= 366,
+      unlockedDate: friendlyToday,
     },
   ];
+
+  // Sync Hall of Eras archives (preserving past years on Jan 1 rollover)
+  const storedArchives = syncHallOfErasLocal(
+    profile?.uid,
+    currentYear,
+    activeDaysThisYear,
+    badges
+  );
+
+  // Merge any historical years discovered in real Firestore timestamps with local Hall of Eras archive
+  const allArchiveYears = new Set<number>([currentYear]);
+  for (const yr of activeDatesByYear.keys()) allArchiveYears.add(yr);
+  for (const yrKey of Object.keys(storedArchives)) {
+    const n = Number(yrKey);
+    if (Number.isFinite(n)) allArchiveYears.add(n);
+  }
+
+  const hallOfEras: EraYearArchive[] = Array.from(allArchiveYears)
+    .sort((a, b) => b - a)
+    .map((yr) => {
+      const isCurr = yr === currentYear;
+      if (isCurr) {
+        const earned = badges
+          .filter((b) => b.unlocked)
+          .map((b) => ({
+            id: b.id,
+            slotIndex: b.slotIndex,
+            title: b.title,
+            xpReward: b.xpReward,
+            category: b.category,
+            unlockedDate: b.unlockedDate,
+          }));
+        return {
+          year: yr,
+          activeDays: activeDaysThisYear,
+          earnedBadges: earned,
+          totalBadgeXp: earned.reduce((s, b) => s + b.xpReward, 0),
+          isCurrentYear: true,
+        };
+      }
+
+      const stored = storedArchives[String(yr)];
+      const firestoreDates = activeDatesByYear.get(yr);
+      const daysSet = new Set<number>(stored?.activeDays || []);
+      if (firestoreDates) {
+        for (const dk of firestoreDates) {
+          const parsed = dateKeyToCalendarDay366(dk);
+          if (parsed) daysSet.add(parsed.dayOfYear);
+        }
+      }
+      const activeDays = Array.from(daysSet).sort((a, b) => a - b);
+      const earned = stored?.earnedBadges || [];
+
+      return {
+        year: yr,
+        activeDays,
+        earnedBadges: earned,
+        totalBadgeXp: earned.reduce((s, b) => s + b.xpReward, 0),
+        isCurrentYear: false,
+      };
+    });
+
+  // Suppress unused variable lint if currentYearPrefix is kept for clarity
+  void currentYearPrefix;
 
   const collectibles: EvaluatedCollectible[] = THEME_COLLECTIBLES.map((item) => ({
     ...item,
@@ -928,6 +1460,10 @@ export function evaluateGamificationSnapshot(inputs: GamificationInputs) {
     weeklyChallenges,
     badges,
     unlockedBadgeCount: badges.filter((b) => b.unlocked).length,
+    currentYear,
+    currentDayOfYear,
+    activeDaysThisYear,
+    hallOfEras,
     collectibles,
     activeUniverseCollectibles,
     equippedActiveCollectibles,

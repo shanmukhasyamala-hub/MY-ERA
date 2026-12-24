@@ -7,6 +7,8 @@ import {
   ChevronDown,
   Download,
   Eraser,
+  FileText,
+  ImageDown,
   ImageOff,
   ImagePlus,
   LayoutGrid,
@@ -55,6 +57,7 @@ import { DieCutSticker, getStickerDef } from './visionBoardStickers';
 import { VisionStickerDrawer } from './VisionStickerDrawer';
 import { SheetStickerImage } from './SheetStickerImage';
 import { getSheetStickerDef, type SheetStickerDef } from '../utils/stickerSheetSlicer';
+import { markPdfTimeCapsuleExported } from '../services/gamificationCatalog';
 
 interface MyDreamsViewProps {
   cardClass: string;
@@ -62,6 +65,7 @@ interface MyDreamsViewProps {
 }
 
 type PdfPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly' | 'all';
+type VisionExportFormat = 'png' | 'pdf';
 
 type SelectedEntity =
   | { type: 'dream'; id: string }
@@ -373,8 +377,9 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
   const [pendingDelete, setPendingDelete] = useState<PendingDeleteTarget>(null);
   const [deleting, setDeleting] = useState(false);
 
-  // PDF Export dropdown & state
+  // Export dropdown & state (strictly single-page PNG default or single-page custom aspect-ratio PDF)
   const [pdfMenuOpen, setPdfMenuOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<VisionExportFormat>('png');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfRenderState, setPdfRenderState] = useState<{
     goals: UserGoal[];
@@ -1072,20 +1077,21 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
   };
 
   /* ==========================================================================
-     LANDSCAPE A4 PDF EXPORT (FREEFORM BOARD + STICKERS + BADGES)
+     STRICTLY SINGLE-PAGE EXPORT (2x RETINA PNG OR CUSTOM ASPECT-RATIO 1-PAGE PDF)
      ========================================================================== */
 
-  const handleExportPdf = async (period: PdfPeriod) => {
+  const handleExportBoard = async (period: PdfPeriod, format: VisionExportFormat = exportFormat) => {
     if (exportingPdf) return;
     setPdfMenuOpen(false);
 
     if (boardGoals.length === 0 && canvasState.items.length === 0) {
-      notify('Add a dream or sticker first', 'Pin something onto your board before exporting PDF.', 'info');
+      notify('Add a dream or sticker first', 'Pin something onto your board before exporting.', 'info');
       return;
     }
 
     playThemeTapSound();
     setSelected(null);
+    setEditingCaptionItemId(null);
     setExportingPdf(true);
     const activeCatLabel =
       categoryFilter === 'all' ? null : categoryMeta(categoryFilter).label;
@@ -1100,18 +1106,16 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
       );
-      await new Promise((r) => setTimeout(r, 140));
+      await new Promise((r) => setTimeout(r, 150));
 
       const targetEl = boardRef.current;
       if (!targetEl) throw new Error('Vision board canvas is not ready.');
 
-      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-        import('html2canvas'),
-        import('jspdf'),
-      ]);
+      const { default: html2canvas } = await import('html2canvas');
 
       const bgHex = getThemePdfBgHex(theme.id, theme.palette.surfaceAlt);
-      const captureW = Math.max(targetEl.offsetWidth, 1080);
+      const captureW = Math.max(targetEl.scrollWidth, targetEl.offsetWidth, 1080);
+      const captureH = Math.max(targetEl.scrollHeight, targetEl.offsetHeight);
 
       const canvas = await html2canvas(targetEl, {
         scale: 2,
@@ -1119,10 +1123,17 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
         allowTaint: true,
         backgroundColor: bgHex,
         logging: false,
+        width: captureW,
+        height: captureH,
         windowWidth: Math.max(window.innerWidth, captureW + 60),
+        windowHeight: Math.max(window.innerHeight, captureH + 60),
+        scrollX: 0,
+        scrollY: 0,
         onclone: (clonedDoc, clonedEl) => {
           clonedEl.style.width = `${captureW}px`;
           clonedEl.style.maxWidth = `${captureW}px`;
+          clonedEl.style.minHeight = `${captureH}px`;
+          clonedEl.style.overflow = 'visible';
 
           clonedEl.querySelectorAll<HTMLElement>('[data-pdf-hide="true"]').forEach((el) => {
             el.style.display = 'none';
@@ -1168,66 +1179,42 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
         },
       });
 
-      const pdf = new jsPDF({
-        orientation: 'landscape',
-        unit: 'mm',
-        format: 'a4',
-      });
+      const imgData = canvas.toDataURL('image/png', 1.0);
 
-      const pageW = pdf.internal.pageSize.getWidth();
-      const pageH = pdf.internal.pageSize.getHeight();
-      const margin = 7;
-      const printableW = pageW - margin * 2;
-      const printableH = pageH - margin * 2;
-      const imgW = canvas.width;
-      const imgH = canvas.height;
+      if (format === 'png') {
+        const pngFilename = meta.filename.replace(/\.pdf$/i, '.png');
+        const link = document.createElement('a');
+        link.href = imgData;
+        link.download = pngFilename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        markPdfTimeCapsuleExported(user?.uid);
+        notify('Single-page Vision Board PNG downloaded', pngFilename, 'success');
+      } else {
+        const { jsPDF } = await import('jspdf');
+        // Exact single-page PDF dimensions matching the rendered board aspect ratio (ZERO page splits!)
+        const pageW = Math.max(320, Math.round(canvas.width / 2));
+        const pageH = Math.max(240, Math.round(canvas.height / 2));
+        const orientation = pageW >= pageH ? 'landscape' : 'portrait';
 
-      const paintPageBackdrop = () => {
+        const pdf = new jsPDF({
+          orientation,
+          unit: 'px',
+          format: [pageW, pageH],
+          hotfixes: ['px_scaling'],
+        });
+
         pdf.setFillColor(bgHex);
         pdf.rect(0, 0, pageW, pageH, 'F');
-      };
-
-      const scaledFullH = (imgH * printableW) / imgW;
-
-      if (scaledFullH <= printableH) {
-        paintPageBackdrop();
-        const imgData = canvas.toDataURL('image/png', 0.98);
-        const yOffset = margin + (printableH - scaledFullH) / 2;
-        pdf.addImage(imgData, 'PNG', margin, yOffset, printableW, scaledFullH, undefined, 'FAST');
-      } else {
-        const pxPerMm = imgW / printableW;
-        const slicePxH = Math.floor(printableH * pxPerMm);
-        let offsetY = 0;
-        let pageIdx = 0;
-
-        while (offsetY < imgH) {
-          if (pageIdx > 0) pdf.addPage('a4', 'landscape');
-          paintPageBackdrop();
-
-          const currentSliceH = Math.min(slicePxH, imgH - offsetY);
-          const sliceCanvas = document.createElement('canvas');
-          sliceCanvas.width = imgW;
-          sliceCanvas.height = currentSliceH;
-          const sCtx = sliceCanvas.getContext('2d');
-          if (sCtx) {
-            sCtx.fillStyle = bgHex;
-            sCtx.fillRect(0, 0, imgW, currentSliceH);
-            sCtx.drawImage(canvas, 0, offsetY, imgW, currentSliceH, 0, 0, imgW, currentSliceH);
-            const sliceData = sliceCanvas.toDataURL('image/png', 0.96);
-            const sliceMmH = currentSliceH / pxPerMm;
-            pdf.addImage(sliceData, 'PNG', margin, margin, printableW, sliceMmH, undefined, 'FAST');
-          }
-
-          offsetY += currentSliceH;
-          pageIdx++;
-        }
+        pdf.addImage(imgData, 'PNG', 0, 0, pageW, pageH, undefined, 'FAST');
+        pdf.save(meta.filename);
+        markPdfTimeCapsuleExported(user?.uid);
+        notify('Single-page Vision Board PDF downloaded', meta.filename, 'success');
       }
-
-      pdf.save(meta.filename);
-      notify('Vision Board PDF downloaded', meta.filename, 'success');
     } catch (err) {
       notify(
-        'PDF export failed',
+        'Vision Board export failed',
         err instanceof Error ? err.message : 'Please try again in a moment.',
         'danger'
       );
@@ -1625,7 +1612,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
             </button>
           )}
 
-          {/* Download PDF Dropdown */}
+          {/* Single-Page Export Dropdown (PNG Recommended + 1-Page PDF) */}
           <div ref={pdfMenuRef} className="relative">
             <button
               type="button"
@@ -1649,7 +1636,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
               ) : (
                 <Download className="w-3.5 h-3.5" />
               )}
-              {exportingPdf ? 'Exporting PDF...' : 'Download PDF'}
+              {exportingPdf ? 'Exporting 1-Page...' : 'Download Board'}
               <ChevronDown
                 className={`w-3.5 h-3.5 transition-transform ${pdfMenuOpen ? 'rotate-180' : ''}`}
               />
@@ -1658,29 +1645,113 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
             {pdfMenuOpen && !exportingPdf && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-56 py-1.5 z-50 shadow-xl"
+                className="absolute right-0 mt-1.5 w-72 py-2 z-50 shadow-xl"
                 style={{
                   backgroundColor: 'var(--era-surface)',
                   border: '1px solid var(--era-border-strong)',
                   borderRadius: 'var(--era-radius-card)',
                 }}
               >
+                {/* Quick Single-Page One-Click Exports */}
                 <div
-                  className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider border-b"
-                  style={{
-                    color: 'var(--era-text-muted)',
-                    borderColor: 'var(--era-border)',
-                  }}
+                  className="px-3 pb-2 space-y-1.5 border-b"
+                  style={{ borderColor: 'var(--era-border)' }}
                 >
-                  Export Landscape A4 PDF
+                  <p
+                    className="text-[10px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--era-text-muted)' }}
+                  >
+                    Single-Page Export (Never Splits)
+                  </p>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleExportBoard('all', 'png')}
+                    className="w-full px-2.5 py-2 text-left rounded-lg flex items-center justify-between gap-2 transition-opacity hover:opacity-90"
+                    style={{
+                      backgroundColor: 'var(--era-accent)',
+                      color: 'var(--era-accent-text)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ImageDown className="w-4 h-4 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold leading-tight">
+                          Single-Page Image (PNG)
+                        </p>
+                        <p className="text-[10px] opacity-85">
+                          Recommended · 2× Retina full board
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleExportBoard('all', 'pdf')}
+                    className="w-full px-2.5 py-2 text-left rounded-lg flex items-center justify-between gap-2 transition-opacity hover:opacity-90"
+                    style={{
+                      backgroundColor: 'var(--era-surface-alt)',
+                      color: 'var(--era-text-primary)',
+                      border: '1px solid var(--era-border-strong)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileText className="w-4 h-4 shrink-0" style={{ color: 'var(--era-accent)' }} />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold leading-tight">Single-Page PDF</p>
+                        <p className="text-[10px]" style={{ color: 'var(--era-text-muted)' }}>
+                          Exact board ratio · strictly 1 page
+                        </p>
+                      </div>
+                    </div>
+                  </button>
                 </div>
-                {PDF_PERIOD_OPTIONS.map((opt) => (
+
+                {/* Format Switcher for Period Exports */}
+                <div className="px-3 pt-2 pb-1 flex items-center justify-between gap-2">
+                  <span
+                    className="text-[10px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--era-text-muted)' }}
+                  >
+                    By Time Period
+                  </span>
+                  <div
+                    className="inline-flex p-0.5 rounded-md"
+                    style={{
+                      backgroundColor: 'var(--era-surface-alt)',
+                      border: '1px solid var(--era-border)',
+                    }}
+                  >
+                    {(['png', 'pdf'] as const).map((fmt) => (
+                      <button
+                        key={fmt}
+                        type="button"
+                        onClick={() => setExportFormat(fmt)}
+                        className="px-2 py-0.5 text-[10px] font-bold uppercase rounded"
+                        style={{
+                          backgroundColor:
+                            exportFormat === fmt ? 'var(--era-accent)' : 'transparent',
+                          color:
+                            exportFormat === fmt
+                              ? 'var(--era-accent-text)'
+                              : 'var(--era-text-muted)',
+                        }}
+                      >
+                        {fmt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {PDF_PERIOD_OPTIONS.filter((opt) => opt.id !== 'all').map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
                     role="menuitem"
-                    onClick={() => void handleExportPdf(opt.id)}
-                    className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors hover:opacity-90"
+                    onClick={() => void handleExportBoard(opt.id, exportFormat)}
+                    className="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 transition-colors hover:opacity-90"
                     style={{ color: 'var(--era-text-primary)' }}
                     onMouseEnter={(e) => {
                       e.currentTarget.style.backgroundColor = 'var(--era-surface-alt)';
@@ -1692,7 +1763,7 @@ export const MyDreamsView: React.FC<MyDreamsViewProps> = ({ cardClass, buttonCla
                     <div>
                       <p className="text-xs font-semibold">{opt.label}</p>
                       <p className="text-[10px]" style={{ color: 'var(--era-text-muted)' }}>
-                        {opt.desc}
+                        {opt.desc} · 1-page {exportFormat.toUpperCase()}
                       </p>
                     </div>
                     <Download className="w-3.5 h-3.5 shrink-0 opacity-60" />
